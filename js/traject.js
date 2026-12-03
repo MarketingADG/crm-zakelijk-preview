@@ -134,6 +134,11 @@
         '<div class="adg-nextaction__text"><span class="adg-nextaction__title adg-nextaction__done">' + esc(h.tekst || h.soort) + '</span></div>' +
       '</div>' +
       '<div class="adg-nextaction__follow' + (v.animeer ? '' : ' tr-stil') + '">' +
+        '<div class="adg-field"><label class="adg-label" for="tr-verslag">Hoe ging het</label>' +
+          '<div class="tr-verslag">' +
+            '<select class="adg-select" data-verslagsoort data-sleutel="verslagsoort" aria-label="Soort contact">' + ui.opties(CRM.ACTIVITEITEN.map(function (a) { return a.soort; }), v.contact) + '</select>' +
+            '<textarea class="adg-textarea" id="tr-verslag" data-verslag data-sleutel="verslag" placeholder="Wat is er besproken">' + esc(v.verslag || '') + '</textarea>' +
+          '</div></div>' +
         '<div class="adg-field"><label class="adg-label" for="tr-volg">Vervolgactie</label>' +
           '<input class="adg-input" id="tr-volg" type="text" data-vervolg-tekst data-sleutel="vervolg" placeholder="Bijvoorbeeld proefrit plannen" autocomplete="off" value="' + esc(v.tekst || '') + '"></div>' +
         '<div class="adg-field"><span class="adg-label" id="tr-wanneer">Wanneer</span>' +
@@ -176,11 +181,28 @@
     var inp = huidig.lade.el.querySelector('[data-vervolg-tekst]');
     var tekst = inp ? inp.value.trim() : '', datum = vervolg.datum;
     if (!datum) { schud(huidig.lade.el.querySelector('[data-adg-quickdate]')); return; }
-    var af = CRM.store.vind('herinneringen', vervolg.id), soort = vervolg.soort;
+    var af = CRM.store.vind('herinneringen', vervolg.id), soort = vervolg.soort, v = vervolg;
     vervolg = null;
-    CRM.metOngedaan(soort + ' gepland op ' + D.lang(datum), function () {
+    var gepland = soort + ' gepland op ' + D.lang(datum);
+    CRM.metOngedaan(v.verslag.trim() ? 'Vastgelegd, ' + gepland.toLowerCase() : gepland, function () {
+      logVerslag(t, v, af);
       return CRM.herinnering.nieuw({ soort: soort, datum: datum, tekst: tekst, voor: (af && af.voor) || t.behandelaar, trajectId: t.id, bedrijfId: t.bedrijfId, contactId: t.contactId });
     });
+  }
+
+  /* Hoe ging het: komt als contactmoment in de geschiedenis van het traject (tab Notities) */
+  function logVerslag(t, v, af) {
+    var tekst = v.verslag.trim();
+    if (!tekst) return null;
+    return CRM.activiteit.log({ trajectId: t.id, soort: v.contact, tekst: tekst, contactId: (af && af.contactId) || t.contactId });
+  }
+
+  /* Geen vervolg, of de lade gaat dicht: wat er bij "Hoe ging het" staat, gaat niet verloren */
+  function bewaarVerslag(t) {
+    var v = vervolg;
+    vervolg = null;
+    if (v && t && v.verslag.trim()) CRM.metOngedaan('Vastgelegd', function () { return logVerslag(t, v, CRM.store.vind('herinneringen', v.id)); });
+    else ververs();
   }
 
   function blokAutos(t) {
@@ -394,7 +416,14 @@
       }
     }
     l.inhoud.scrollTop = scroll;
+    /* Net afgevinkt: de cursor naar "Hoe ging het". Dat kan pas nu, het veld bestaat pas na deze tekening. */
+    if (focusNa) {
+      var f = l.el.querySelector(focusNa);
+      focusNa = null;
+      if (f) f.focus({ preventScroll: true });
+    }
   }
+  var focusNa = null;
   /* Een wijziging komt vaak binnen bij het verlaten van een veld (change), midden in een klik of Tab.
      Direct opnieuw tekenen vervangt dan het veld of de knop waar je naartoe ging, en de cursor springt terug.
      Daarom tekenen we pas als de muis los is en de focus op zijn nieuwe plek staat. */
@@ -488,9 +517,10 @@
         var h = CRM.store.vind('herinneringen', id);
         if (!h) break;
         /* Een jaarlijkse herinnering schuift een jaar op; die vraagt geen vervolg */
-        vervolg = h.jaarlijks ? null : { id: h.id, trajectId: t.id, soort: h.soort === 'Afspraak' ? 'Afspraak' : 'Opvolgen', animeer: true };
+        vervolg = h.jaarlijks ? null : { id: h.id, trajectId: t.id, soort: h.soort === 'Afspraak' ? 'Afspraak' : 'Opvolgen', animeer: true,
+          contact: h.soort === 'Afspraak' ? 'Bezoek' : 'Gebeld', verslag: '' };
+        if (vervolg) focusNa = '[data-verslag]';
         CRM.herinnering.vinkAf(h);
-        setTimeout(function () { var vraag = huidig && huidig.lade.el.querySelector('[data-vervolg-tekst]'); if (vraag) vraag.focus({ preventScroll: true }); }, 0);
         break;
       }
       case 'af-terug': {
@@ -500,7 +530,7 @@
         break;
       }
       case 'vervolg-opslaan': if (vervolg) planVervolg(t); break;
-      case 'vervolg-weg': vervolg = null; ververs(); break;
+      case 'vervolg-weg': bewaarVerslag(t); break;
       case 'herinnering': CRM.open.herinnering({ id: id }); break;
       case 'plan': CRM.open.herinnering({ trajectId: t.id }); break;
       case 'regel-erbij':
@@ -532,7 +562,8 @@
     var el = e.target, t = vind(huidig.id);
     if (!t) return;
     if (el.matches('[data-logsoort]')) { logSoort = el.value; return; }
-    if (el.matches('[data-vervolg-tekst]') || el.matches('.adg-quickdate__custom')) return;
+    if (el.matches('[data-verslagsoort]')) { if (vervolg) vervolg.contact = el.value; return; }
+    if (el.matches('[data-vervolg-tekst]') || el.matches('[data-verslag]') || el.matches('.adg-quickdate__custom')) return;
     if (el.dataset.regelveld) {
       var rijen = leesRegels(), laatste = rijen[rijen.length - 1];
       legeRegel = legeRegel && !laatste.merk.trim() && !laatste.model.trim();
@@ -585,14 +616,24 @@
     if (!t) { ui.toast('Dit traject bestaat niet meer'); return; }
     if (id !== laatsteId) { tab = 'overzicht'; legeRegel = false; }
     laatsteId = id;
-    var lade = ui.lade({ breed: true, vraag: ['traject', id], bijSluiten: function () { if (huidig && huidig.lade === lade) { huidig = null; vervolg = null; } } });
+    var lade = ui.lade({ breed: true, vraag: ['traject', id], bijSluiten: function () {
+      if (huidig && huidig.lade === lade) {
+        var v = vervolg, tv = v && vind(v.trajectId);
+        huidig = null; vervolg = null;
+        if (v && tv && v.verslag.trim()) CRM.metOngedaan('Vastgelegd', function () { return logVerslag(tv, v, CRM.store.vind('herinneringen', v.id)); });
+      }
+    } });
     lade.el.classList.add('tr-lade');
     lade.el.setAttribute('aria-labelledby', 'tr-titel');
     huidig = { id: id, lade: lade };
     lade.el.addEventListener('click', klik);
     lade.el.addEventListener('change', wijzig);
     lade.el.addEventListener('keydown', toets);
-    lade.el.addEventListener('input', function (e) { if (vervolg && e.target.matches('[data-vervolg-tekst]')) vervolg.tekst = e.target.value; });
+    lade.el.addEventListener('input', function (e) {
+      if (!vervolg) return;
+      if (e.target.matches('[data-vervolg-tekst]')) vervolg.tekst = e.target.value;
+      else if (e.target.matches('[data-verslag]')) vervolg.verslag = e.target.value;
+    });
     /* Snelle datum van het DS: onthouden, zodat hij een nieuwe tekening overleeft */
     lade.el.addEventListener('adg:date', function (e) {
       if (!vervolg) return;

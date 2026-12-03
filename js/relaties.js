@@ -697,7 +697,7 @@
       if (ds.herinnering) { CRM.open.herinnering({ id: ds.herinnering }); return; }
       if (ds.rondaf) {
         const h = S.vind('herinneringen', ds.rondaf);
-        if (h) { k.setAttribute('aria-checked', 'true'); CRM.herinnering.vinkAf(h); }
+        if (h) { k.setAttribute('aria-checked', 'true'); CRM.open.afvinken(h); }
         return;
       }
       if (ds.traject) { CRM.open.traject(ds.traject); return; }

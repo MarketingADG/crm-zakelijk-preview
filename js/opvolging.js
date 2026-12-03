@@ -276,9 +276,12 @@
       var x = CRM.store.vind('herinneringen', h.id);
       if (x) { Object.assign(x, vorig); CRM.store.bewaar('herinneringen', x); }
     } });
+    /* Elke taak bij een traject of bedrijf vraagt hoe het ging; een losse persoonlijke taak niet */
     var t = h.trajectId ? CRM.store.vind('trajecten', h.trajectId) : null;
-    if (t && (h.soort === 'Opvolgen' || h.soort === 'Afspraak')) vervolg = watGebeurd(h, t);
+    if (t || h.bedrijfId) vervolg = watGebeurd(h, t);
   }
+  /* Ook vanaf de bedrijfspagina */
+  CRM.open.afvinken = vinkAf;
 
   /* Vinkje weer uit. Een jaarlijkse herinnering schoof bij het afvinken een jaar op; die gaat terug. */
   function heropen(h) {
@@ -289,7 +292,8 @@
 
   /* Na het afvinken van een opvolging of afspraak: wat is er gebeurd, en wat is de volgende stap */
   function watGebeurd(h, t) {
-    var b = CRM.store.vind('bedrijven', t.bedrijfId);
+    var bedrijfId = h.bedrijfId || (t && t.bedrijfId) || null, contactId = h.contactId || (t && t.contactId) || null;
+    var b = bedrijfId ? CRM.store.vind('bedrijven', bedrijfId) : null;
     var nu = D.vandaag();
     var s = { soort: h.soort === 'Afspraak' ? 'Bezoek' : 'Gebeld', volgende: '' };
     var VOLGENDE = [
@@ -302,7 +306,7 @@
       '<div class="adg-stack opv-form">' +
         '<div class="adg-field"><span class="adg-label" id="opv-act-l">Contact</span>' +
           '<div class="adg-segmented opv-act" role="group" aria-labelledby="opv-act-l"></div></div>' +
-        '<div class="adg-field"><label class="adg-label" for="opv-act-tekst">Notitie</label>' +
+        '<div class="adg-field"><label class="adg-label" for="opv-act-tekst">Hoe ging het</label>' +
           '<textarea class="adg-textarea" id="opv-act-tekst" name="tekst" rows="3"></textarea></div>' +
         '<div class="adg-field"><span class="adg-label" id="opv-volg-l">Volgende actie</span>' +
           '<div class="adg-quickdate opv-volgende" role="group" aria-labelledby="opv-volg-l">' +
@@ -331,13 +335,11 @@
         { tekst: 'Overslaan' },
         { tekst: 'Bewaren', soort: 'primair', doe: function (d) {
           var w = ui.waarden(d);
-          var log = { trajectId: t.id, soort: s.soort, tekst: w.tekst || h.tekst };
-          if (h.contactId) log.contactId = h.contactId;
-          CRM.activiteit.log(log);
+          CRM.activiteit.log({ trajectId: t ? t.id : null, bedrijfId: bedrijfId, contactId: contactId, soort: s.soort, tekst: w.tekst || h.tekst });
           if (s.volgende) {
             CRM.herinnering.nieuw({
               soort: 'Opvolgen', datum: s.volgende, tekst: h.soort === 'Afspraak' ? 'Opvolgen na afspraak' : h.tekst,
-              voor: h.voor, trajectId: t.id, bedrijfId: h.bedrijfId || t.bedrijfId, contactId: h.contactId || t.contactId
+              voor: h.voor, trajectId: t ? t.id : null, bedrijfId: bedrijfId, contactId: contactId
             });
           }
           ui.toast(s.volgende ? 'Vastgelegd, volgende actie ' + D.relatief(s.volgende) : 'Vastgelegd');
