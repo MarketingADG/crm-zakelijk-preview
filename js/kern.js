@@ -80,6 +80,10 @@
   CRM.fase = function (id) { return CRM.FASEN.find(function (f) { return f.id === id; }) || null; };
   CRM.faseIndex = function (id) { return CRM.FASEN.findIndex(function (f) { return f.id === id; }); };
   CRM.behandelaar = function (id) { return CRM.BEHANDELAARS.find(function (b) { return b.id === id; }) || null; };
+  /* Wat er in het rondje staat: de foto als die er is, anders de initialen (DS: .adg-avatar > img) */
+  CRM.gezicht = function (b) {
+    return b.foto ? '<img src="' + CRM.ui.esc(b.foto) + '" alt="">' : CRM.ui.esc(b.initialen);
+  };
   /* Een traject heeft één behandelaar en eventueel collega's die meedoen (t.mede) */
   CRM.behandelaarsVan = function (t) {
     var uit = [];
@@ -570,7 +574,7 @@
       var b = CRM.behandelaar(behandelaarId);
       if (!b) return '';
       var klasse = (maat === 'klein' ? ' adg-avatar--sm' : maat === 'xl' ? ' adg-avatar--xl' : maat ? ' adg-avatar--lg' : '') + (behandelaarId === CRM.gebruiker() ? ' adg-avatar--brand' : '');
-      return '<span class="adg-avatar' + klasse + '" title="' + ui.esc(b.naam) + '">' + ui.esc(b.initialen) + '</span>';
+      return '<span class="adg-avatar' + klasse + '" title="' + ui.esc(b.naam) + '">' + CRM.gezicht(b) + '</span>';
     },
     /* Meerdere behandelaars: de rondjes half over elkaar */
     avatars: function (ids, maat) {

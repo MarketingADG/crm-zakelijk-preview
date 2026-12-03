@@ -25,7 +25,7 @@
   /* Rondje met initialen zoals in de rijen van het DS-scherm: klein, zonder brand-variant */
   function avatar(behandelaarId) {
     var b = CRM.behandelaar(behandelaarId);
-    return b ? '<span class="adg-avatar adg-avatar--sm" title="' + esc(b.kort || b.naam) + '">' + esc(b.initialen) + '</span>' : '';
+    return b ? '<span class="adg-avatar adg-avatar--sm" title="' + esc(b.kort || b.naam) + '">' + CRM.gezicht(b) + '</span>' : '';
   }
   function klein(s) { s = String(s || ''); return s ? s.charAt(0).toLowerCase() + s.slice(1) : ''; }
 

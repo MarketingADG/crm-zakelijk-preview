@@ -53,7 +53,7 @@
   /* Avatar zonder de rode variant: in lijsten is de eigen avatar gewoon grijs, zoals in het ontwerp */
   function avatarKaal(id, maat) {
     var b = CRM.behandelaar(id);
-    return b ? '<span class="adg-avatar' + (maat ? ' adg-avatar--' + maat : '') + '" title="' + esc(b.naam) + '">' + esc(b.initialen) + '</span>' : '';
+    return b ? '<span class="adg-avatar' + (maat ? ' adg-avatar--' + maat : '') + '" title="' + esc(b.naam) + '">' + CRM.gezicht(b) + '</span>' : '';
   }
   function lijstOpties(lijst) { return lijst.map(function (x) { return '<option value="' + esc(x) + '"></option>'; }).join(''); }
   function alleModellen() { return Object.keys(CRM.MODELLEN).reduce(function (a, m) { return a.concat(CRM.MODELLEN[m]); }, []); }
@@ -199,7 +199,7 @@
       ['Inruil', janee(t.inruil)],
       ['Offerte', janee(t.offerteGemaakt)],
       [t.afleverdatum ? 'Aflevering' : 'Verwachte aflevering', levPil]
-    ]), totaal ? ui.pil('auto', CRM.autos(totaal), 'muted') : '');
+    ]) + '<div class="tr-bewerk"><button type="button" class="adg-btn adg-btn--ghost adg-btn--sm" data-actie="autos-bewerk">' + icoon('potlood', false, 18) + 'Bewerken</button></div>', totaal ? ui.pil('auto', CRM.autos(totaal), 'muted') : '');
   }
 
   function blokFase(t) {
@@ -395,7 +395,21 @@
     }
     l.inhoud.scrollTop = scroll;
   }
-  CRM.bij('wijziging', ververs);
+  /* Een wijziging komt vaak binnen bij het verlaten van een veld (change), midden in een klik of Tab.
+     Direct opnieuw tekenen vervangt dan het veld of de knop waar je naartoe ging, en de cursor springt terug.
+     Daarom tekenen we pas als de muis los is en de focus op zijn nieuwe plek staat. */
+  var muisLaag = false, straks = false;
+  function verversStraks() {
+    if (muisLaag) { straks = true; return; }
+    setTimeout(ververs, 0);
+  }
+  document.addEventListener('pointerdown', function () { muisLaag = true; }, true);
+  document.addEventListener('pointerup', function () {
+    muisLaag = false;
+    if (straks) { straks = false; setTimeout(ververs, 0); }
+  }, true);
+  document.addEventListener('pointercancel', function () { muisLaag = false; if (straks) { straks = false; setTimeout(ververs, 0); } }, true);
+  CRM.bij('wijziging', verversStraks);
 
   function kiesTab(t, id, focus) {
     if (!PANELEN[id]) return;
@@ -460,6 +474,12 @@
     switch (k.dataset.actie) {
       case 'bedrijf': e.preventDefault(); if (t.bedrijfId) CRM.open.bedrijf(t.bedrijfId); break;
       case 'heropen': CRM.metOngedaan('Traject staat weer open', function () { return CRM.traject.heropen(t); }); break;
+      case 'autos-bewerk': {
+        kiesTab(t, 'gegevens');
+        var eerste = huidig.lade.el.querySelector('[data-regelveld="merk"]');
+        if (eerste) { eerste.scrollIntoView({ block: 'center' }); eerste.focus({ preventScroll: true }); }
+        break;
+      }
       case 'contact-bewerk': { var c = CRM.contactVan(t); if (c) contactDialoog(c, c.bedrijfId); break; }
       case 'contact-nieuw':
         contactDialoog(null, t.bedrijfId, function (nieuw) { var nu = vind(t.id); if (nu) { nu.contactId = nieuw.id; bewaar(nu); } });

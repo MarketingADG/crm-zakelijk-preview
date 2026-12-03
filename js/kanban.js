@@ -48,7 +48,7 @@
   /* Op de kaart de behandelaar zonder brand-tint, zoals in het DS */
   function avatarKaal(id) {
     var b = CRM.behandelaar(id);
-    return b ? '<span class="adg-avatar" title="' + esc(b.kort || b.naam) + '">' + esc(b.initialen) + '</span>' : '';
+    return b ? '<span class="adg-avatar" title="' + esc(b.kort || b.naam) + '">' + CRM.gezicht(b) + '</span>' : '';
   }
   function fasestreep(t) {
     var i = CRM.FASEN.map(function (f) { return f.id; }).indexOf(t.fase), n = CRM.FASEN.length;
