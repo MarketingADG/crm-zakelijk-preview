@@ -150,18 +150,8 @@
      ====================================================================== */
 
   function pct(x) { return x == null || !isFinite(x) ? STREEP : Math.round(x * 100) + '%'; }
-  function plusMin(n) { return n > 0 ? '+' + n : n < 0 ? '−' + Math.abs(n) : '0'; }
-  function plusMinPct(a, b) {
-    if (!b) return STREEP;
-    var p = Math.round((a - b) / b * 100);
-    return p > 0 ? '+' + p + '%' : p < 0 ? '−' + Math.abs(p) + '%' : '0%';
-  }
   function dagMaand(s) { var d = D.naarDatum(s); return d.getDate() + ' ' + D.MAANDEN_KORT[d.getMonth()]; }
-  function weekLabel(maandag) {
-    var zondag = D.plus(maandag, 6), wj = D.weekjaar(maandag);
-    return 'week ' + D.week(maandag) + ', ' + dagMaand(maandag) + ' t/m ' + dagMaand(zondag) +
-      (wj !== D.jaar(D.vandaag()) ? ' ' + wj : '');
-  }
+  function hoofdletter(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
   function laatsteDag(jaar, maand) { return D.plus(D.plusMaanden(jaar + '-' + String(maand + 1).padStart(2, '0') + '-01', 1), -1); }
   /* Dezelfde dag een ander jaar; 29 februari wordt 28 februari */
   function zelfdeDag(jaar, mmdd) {
@@ -169,360 +159,238 @@
     return mmdd === '02-29' && laatsteDag(jaar, 1).slice(8) === '28' ? jaar + '-02-28' : s;
   }
   function dagenInJaar(jaar) { return D.verschil(jaar + '-12-31', jaar + '-01-01') + 1; }
+  function kleinste(a, b) { return a < b ? a : b; }
 
   /* ======================================================================
-     Grafieken: SVG voor de vormen (rekt mee met de kaart), HTML voor de tekst (blijft 13px)
+     Weergave, volgens het DS-scherm SchermRapportage
      ====================================================================== */
 
-  function mooiMax(max) {
-    if (max <= 4) return { max: 4, stap: 1 };
-    var ruw = max / 4, macht = Math.pow(10, Math.floor(Math.log10(ruw))), stap = macht;
-    [1, 2, 2.5, 5, 10].some(function (f) { stap = f * macht; return stap >= ruw; });
-    return { max: Math.ceil(max / stap) * stap, stap: stap };
-  }
+  var PERIODES = [['week', 'Week'], ['maand', 'Maand'], ['jaar', 'Jaar'], ['toyota', 'Toyota-funnel'], ['markt', 'Marktbereik']];
+  var NAAR = [['leadContact', 'naar contact'], ['contactAfspraak', 'naar afspraak'], ['afspraakOfferte', 'naar offerte'], ['offerteOrder', 'naar order']];
+  var AUTOS = '<span style="font-size:15px;font-weight:500;color:var(--ink-2)">';
 
-  /* waarden: getallen, labels: tekst onder elke staaf, accent: index van de staaf die opvalt */
-  function staafgrafiek(waarden, labels, accent, titels) {
-    var n = waarden.length, max = Math.max(1, Math.max.apply(null, waarden));
-    var rects = '', toppen = '';
-    waarden.forEach(function (v, i) {
-      var h = v / max * 100;
-      rects += '<rect x="' + (i * 10 + 2) + '" y="' + (100 - h) + '" width="6" height="' + h + '" style="fill:' + (i === accent ? 'var(--ink)' : 'var(--line-strong)') + '"><title>' + esc(titels[i]) + '</title></rect>';
-      toppen += '<span class="rap-staaf__waarde" style="left:' + ((i + .5) / n * 100) + '%;bottom:calc(' + h + '% + 4px)">' + v + '</span>';
-    });
-    return '<div class="rap-staaf"><div class="rap-staaf__plot">' +
-      '<svg viewBox="0 0 ' + (n * 10) + ' 100" preserveAspectRatio="none" aria-hidden="true">' + rects + '</svg>' + toppen + '</div>' +
-      '<div class="rap-as" style="--n:' + n + '">' + labels.map(function (l) { return '<span>' + esc(l) + '</span>'; }).join('') + '</div></div>';
-  }
-
-  /* reeksen: [{ naam, waarden (null = geen punt), kleur, streep, punten }] */
-  function lijngrafiek(labels, reeksen, eenheid) {
-    var n = labels.length, alle = [];
-    reeksen.forEach(function (r) { r.waarden.forEach(function (v) { if (v != null) alle.push(v); }); });
-    var schaal = mooiMax(Math.max.apply(null, alle.concat([0]))), max = schaal.max;
-    function x(i) { return (i + .5) / n * 1000; }
-    function y(v) { return 1000 - v / max * 1000; }
-
-    var svg = '', html = '';
-    for (var t = 0; t <= max + 1e-9; t += schaal.stap) {
-      svg += '<line x1="0" x2="1000" y1="' + y(t) + '" y2="' + y(t) + '" vector-effect="non-scaling-stroke" style="stroke:var(--line);stroke-width:1"/>';
-      html += '<span class="rap-grafiek__y" style="top:' + (y(t) / 10) + '%">' + Math.round(t * 10) / 10 + '</span>';
-    }
-    reeksen.forEach(function (r) {
-      var stuk = [], stukken = [];
-      r.waarden.forEach(function (v, i) {
-        if (v == null) { if (stuk.length) stukken.push(stuk); stuk = []; return; }
-        stuk.push(x(i) + ',' + y(v));
-        if (r.punten) {
-          html += '<span class="rap-grafiek__punt" style="left:' + (x(i) / 10) + '%;top:' + (y(v) / 10) + '%;background:' + r.kleur + '" title="' +
-            esc(r.naam + ', ' + labels[i] + ': ' + v + (eenheid ? ' ' + eenheid : '')) + '"></span>';
-        }
-      });
-      if (stuk.length) stukken.push(stuk);
-      stukken.forEach(function (s) {
-        svg += '<polyline points="' + s.join(' ') + '" vector-effect="non-scaling-stroke" style="fill:none;stroke:' + r.kleur +
-          ';stroke-width:2;stroke-linejoin:round;stroke-linecap:round' + (r.streep ? ';stroke-dasharray:6 5' : '') + '"/>';
-      });
-    });
-    var legenda = '<div class="rap-legenda">' + reeksen.map(function (r) {
-      return '<span><i class="' + (r.streep ? 'is-streep' : '') + '" style="border-color:' + r.kleur + '"></i>' + esc(r.naam) + '</span>';
-    }).join('') + '</div>';
-    return legenda + '<div class="rap-grafiek"><div class="rap-grafiek__plot">' +
-      '<svg viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">' + svg + '</svg>' + html + '</div>' +
-      '<div class="rap-as" style="--n:' + n + '">' + labels.map(function (l) { return '<span>' + esc(l) + '</span>'; }).join('') + '</div></div>';
-  }
-
-  /* ======================================================================
-     Weergave
-     ====================================================================== */
-
-  var TABS = [
-    { id: 'week', naam: 'Week' },
-    { id: 'maand', naam: 'Maand' },
-    { id: 'jaar', naam: 'Jaar en doelen' },
-    { id: 'toyota', naam: 'Toyota NL' }
-  ];
-  var GROEPKEUZE = [{ id: 'alle', naam: 'Alle merken' }, { id: 'Toyota', naam: 'Toyota' }, { id: 'BYD', naam: 'BYD' }, { id: 'Overig', naam: 'Overig' }];
-  var TIPS = {
-    leads: 'Unieke bedrijven met in deze week een nieuw traject, een activiteit of een fasewissel.',
-    contacten: 'Unieke bedrijven die je deze week echt gesproken, gemaild, geappt of bezocht hebt, pogingen tellen niet.',
-    afspraken: 'Afspraken die deze week in de agenda staan, ook de afgevinkte.',
-    lopend: 'Trajecten met een offerte en nog geen order die aan het eind van de week openstaan.'
-  };
-  var LINKS = '<svg class="icoon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
-
-  var staat = { tab: 'week', week: null, jaar: null, groep: 'alle', beh: '' };
+  var staat = { tab: 'week', week: null, maand: null, jaar: null, beh: '' };
+  var houder = null, tipNr = 0;
 
   function huidigeWeek() { return D.maandag(D.vandaag()); }
+  function huidigeMaand() { return D.vandaag().slice(0, 8) + '01'; }
   function huidigJaar() { return D.jaar(D.vandaag()); }
-  function jarenMetData(idx) {
-    var nu = huidigJaar(), eerste = idx.eerste ? Math.min(D.jaar(idx.eerste), nu) : nu, uit = [];
-    for (var j = eerste; j <= nu; j++) uit.push(j);
-    return uit;
-  }
-  /* Jaar en doelen krijgt ook volgend jaar, zodat je in december het nieuwe doel kunt zetten */
-  function jarenVoorTab(idx) {
-    var j = jarenMetData(idx);
-    return staat.tab === 'jaar' ? j.concat([huidigJaar() + 1]) : j;
-  }
-  function gekozenJaar(idx) {
-    var lijst = jarenVoorTab(idx);
-    return lijst.indexOf(staat.jaar) >= 0 ? staat.jaar : (lijst.indexOf(huidigJaar()) >= 0 ? huidigJaar() : lijst[lijst.length - 1]);
-  }
+  function perWeek() { return staat.tab === 'week' || staat.tab === 'toyota'; }
+  function perJaar() { return staat.tab === 'jaar' || staat.tab === 'markt'; }
 
-  function tabelkop(tekst, tip, rechts) {
-    return tip ? '<span class="rap-tip' + (rechts ? ' rap-tip--rechts' : '') + '" data-tip="' + esc(tip) + '">' + esc(tekst) + '</span>' : esc(tekst);
-  }
-  function kpi(label, waarde, sub) {
-    return '<div class="kaart"><p class="kpi__label">' + esc(label) + '</p><p class="kpi__waarde">' + esc(waarde) + '</p>' +
-      (sub ? '<p class="kpi__sub">' + esc(sub) + '</p>' : '') + '</div>';
-  }
-
-  /* ---------- Kop, tabs en filterregel ---------- */
-  function kop(idx) {
-    var tabs = '<div class="tabs" role="tablist">' + TABS.map(function (t) {
-      var aan = t.id === staat.tab;
-      return '<button type="button" role="tab" data-tab="' + t.id + '" aria-selected="' + aan + '"' + (aan ? ' class="is-actief"' : '') + '>' + esc(t.naam) + '</button>';
-    }).join('') + '</div>';
-
-    var chips = '<div class="chips" role="group" aria-label="Accountmanager">' +
-      [{ id: '', kort: 'Iedereen' }].concat(CRM.BEHANDELAARS).map(function (b) {
-        return '<button type="button" class="chip' + (staat.beh === b.id ? ' is-actief' : '') + '" data-beh="' + esc(b.id) + '" aria-pressed="' + (staat.beh === b.id) + '">' + esc(b.kort) + '</button>';
-      }).join('') + '</div>';
-
-    var rechts = '';
-    if (staat.tab === 'week' || staat.tab === 'toyota') {
-      var opNu = staat.week >= huidigeWeek();
-      rechts = '<div class="rap-kiezer">' +
-        '<button type="button" class="knop-icoon" data-week="-1" aria-label="Vorige week">' + LINKS + '</button>' +
-        '<span class="rap-kiezer__label">' + esc(weekLabel(staat.week)) + '</span>' +
-        '<button type="button" class="knop-icoon" data-week="1" aria-label="Volgende week"' + (opNu ? ' disabled' : '') + '>' + ui.icoon('chevron') + '</button>' +
-        '<button type="button" class="knop knop--secundair knop--klein" data-week="nu"' + (opNu ? ' disabled' : '') + '>Deze week</button></div>';
+  /* De gekozen periode, de periode ervoor en de peildag (einde periode, nooit na vandaag).
+     Week tegen de hele vorige week, zoals het vrijdagoverzicht. Maand en jaar die nog lopen,
+     tegen de vorige periode tot dezelfde dag. */
+  function periode() {
+    var nu = D.vandaag(), p = {};
+    if (staat.tab === 'maand') {
+      var j = D.jaar(staat.maand), m = D.maand(staat.maand), eind = laatsteDag(j, m), loopt = eind > nu;
+      p.van = staat.maand; p.tot = loopt ? nu : eind;
+      p.vVan = D.plusMaanden(staat.maand, -1);
+      var vEind = D.plus(staat.maand, -1);
+      p.vTot = loopt ? kleinste(vEind, p.vVan.slice(0, 8) + nu.slice(8)) : vEind;
+      p.vorige = loopt ? 'Vorige maand tot en met ' + dagMaand(p.vTot) : 'Vorige maand';
+      p.peil = p.tot;
+    } else if (perJaar()) {
+      var vj = staat.jaar - 1, jEind = staat.jaar + '-12-31', jLoopt = jEind > nu;
+      p.van = staat.jaar + '-01-01'; p.tot = jLoopt ? nu : jEind;
+      p.vVan = vj + '-01-01'; p.vTot = jLoopt ? zelfdeDag(vj, nu.slice(5)) : vj + '-12-31';
+      p.vorige = jLoopt ? vj + ' tot en met ' + dagMaand(p.vTot) : String(vj);
+      p.peil = p.tot;
     } else {
-      var jaar = gekozenJaar(idx);
-      rechts = '<div class="rap-kiezer">' +
-        (staat.tab === 'maand' ? '<div class="keuze" role="group" aria-label="Merkgroep">' + GROEPKEUZE.map(function (g) {
-          return '<button type="button" data-groep="' + g.id + '"' + (staat.groep === g.id ? ' class="is-actief"' : '') + '>' + esc(g.naam) + '</button>';
-        }).join('') + '</div>' : '') +
-        '<div class="keuze" role="group" aria-label="Jaar">' + jarenVoorTab(idx).map(function (j) {
-          return '<button type="button" data-jaar="' + j + '"' + (j === jaar ? ' class="is-actief"' : '') + '>' + j + '</button>';
-        }).join('') + '</div></div>';
+      p.van = staat.week; p.tot = D.plus(staat.week, 6);
+      p.vVan = D.plus(staat.week, -7); p.vTot = D.plus(staat.week, -1);
+      p.vorige = 'Vorige week';
+      p.peil = kleinste(p.tot, nu);
     }
-    return '<div class="paginakop"><h1>Rapportage</h1></div>' + tabs + '<div class="rap-filters">' + chips + rechts + '</div>';
+    return p;
   }
 
-  /* ---------- Week ---------- */
-  function tabWeek(idx) {
-    var m = staat.week, zo = D.plus(m, 6), beh = staat.beh || null;
-    var f = tel(idx, m, zo, beh, true);
-    var vm = D.plus(m, -7), fv = tel(idx, vm, D.plus(vm, 6), beh, true), tov = 't.o.v. week ' + D.week(vm);
+  /* Trend volgens het DS: kleur en pijl alleen bij een verschil, de vergelijking in een tip */
+  function trend(verschil, tekst, tip, maat) {
+    var soort = verschil > 0 ? 'good' : verschil < 0 ? 'bad' : 'flat';
+    var icoon = ui.icoon(verschil > 0 ? 'trend-up' : verschil < 0 ? 'trend-down' : 'minus', false, maat || 18);
+    if (!tip) return '<span class="adg-trend adg-trend--' + soort + '">' + icoon + esc(tekst) + '</span>';
+    var id = 'rap-tip-' + (++tipNr);
+    return '<span class="adg-tip"><span class="adg-trend adg-trend--' + soort + '" tabindex="0" aria-describedby="' + id + '">' + icoon + esc(tekst) +
+      '</span><span class="adg-tip__bubble" role="tooltip" id="' + id + '">' + esc(tip) + '</span></span>';
+  }
+  /* Procentueel verschil; afgerond 0% is gelijk. Was het eerst 0, dan het aantal erbij. */
+  function trendRelatief(nu, toen, tip, maat) {
+    if (!toen) return nu ? trend(1, '+' + nu, tip, maat) : trend(0, '0%', tip, maat);
+    var p = Math.round(Math.abs(nu - toen) / toen * 100);
+    return trend(p ? nu - toen : 0, p + '%', tip, maat);
+  }
 
-    var kpis = [
-      ['Leads', f.leads, fv.leads], ['Contacten', f.contacten, fv.contacten], ['Afspraken', f.afspraken, fv.afspraken],
-      ['Offertes', f.offertes.totaal, fv.offertes.totaal], ["Orders in auto's", f.orders.totaal, fv.orders.totaal],
-      ['Lopende dossiers', f.lopend.totaal, fv.lopend.totaal]
+  function knopIcoon(icoon, label, attr, uit, stijl) {
+    return '<button type="button" class="adg-btn adg-btn--ghost adg-btn--icon adg-btn--sm" aria-label="' + esc(label) + '" title="' + esc(label) + '" ' + attr +
+      (stijl ? ' style="' + stijl + '"' : '') +
+      (uit ? ' disabled' : '') + '>' + ui.icoon(icoon, false, 18) + '</button>';
+  }
+
+  /* ---------- Kop: titel, periode en de twee schakelaars ---------- */
+  function kop(idx) {
+    var eerste = idx.eerste, pil, titel = '', vorigUit, volgendUit, eenheid;
+    if (perWeek()) {
+      var wj = D.weekjaar(staat.week);
+      pil = 'Week ' + D.week(staat.week) + (wj !== huidigJaar() ? ' ' + wj : '');
+      titel = dagMaand(staat.week) + ' t/m ' + dagMaand(D.plus(staat.week, 6));
+      vorigUit = !eerste || staat.week <= D.maandag(eerste);
+      volgendUit = staat.week >= huidigeWeek();
+      eenheid = ['Vorige week', 'Volgende week'];
+    } else if (staat.tab === 'maand') {
+      var j = D.jaar(staat.maand);
+      pil = hoofdletter(D.MAANDEN[D.maand(staat.maand)]) + (j !== huidigJaar() ? ' ' + j : '');
+      vorigUit = !eerste || staat.maand <= eerste.slice(0, 8) + '01';
+      volgendUit = staat.maand >= huidigeMaand();
+      eenheid = ['Vorige maand', 'Volgende maand'];
+    } else {
+      pil = String(staat.jaar);
+      vorigUit = !eerste || staat.jaar <= D.jaar(eerste);
+      volgendUit = staat.jaar >= huidigJaar();
+      eenheid = ['Vorig jaar', 'Volgend jaar'];
+    }
+    var behandelaars = [['', 'Iedereen']].concat(CRM.BEHANDELAARS.map(function (b) { return [b.id, b.kort]; }));
+    return '<div class="adg-page__head"><div class="adg-row" style="gap:12px"><h1 class="adg-page__title">Rapportage</h1>' +
+      '<div class="adg-row" style="gap:4px">' + knopIcoon('chevron-left', eenheid[0], 'data-stap="-1"', vorigUit) +
+      '<span class="adg-pill"' + (titel ? ' title="' + esc(titel) + '"' : '') + '>' + ui.icoon('calendar', true) + esc(pil) + '</span>' +
+      knopIcoon('chevron-right', eenheid[1], 'data-stap="1"', volgendUit) + '</div></div>' +
+      '<div class="adg-row">' + ui.segment('Periode', PERIODES, staat.tab, 'data-rol="periode"') +
+      ui.segment('Behandelaar', behandelaars, staat.beh, 'data-rol="beh"') + '</div></div>';
+  }
+
+  /* ---------- Zes tegels: deze periode tegen de vorige ---------- */
+  function tegel(label, waarde, voet) {
+    return '<div class="adg-card adg-stat"><span class="adg-stat__label">' + esc(label) + '</span><span class="adg-stat__value">' + waarde + '</span>' +
+      (voet ? '<span class="adg-stat__foot">' + voet + '</span>' : '') + '</div>';
+  }
+  function statgrid(min, html) {
+    return '<div class="adg-statgrid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,' + min + 'px),1fr))">' + html + '</div>';
+  }
+
+  function tegels(idx, p) {
+    var beh = staat.beh || null, f = tel(idx, p.van, p.tot, beh, true), v = tel(idx, p.vVan, p.vTot, beh, true);
+    var rij = [
+      ['Leads', f.leads, v.leads], ['Contacten', f.contacten, v.contacten], ['Afspraken', f.afspraken, v.afspraken],
+      ['Offertes', f.offertes.totaal, v.offertes.totaal], ['Orders', f.orders.totaal, v.orders.totaal, true],
+      ['Lopende dossiers', f.lopend.totaal, v.lopend.totaal]
     ];
-    var html = '<div class="rap-kpis">' + kpis.map(function (k) { return kpi(k[0], k[1], plusMin(k[1] - k[2]) + ' ' + tov); }).join('') + '</div>';
-
-    /* Funnel als liggende balken */
-    var stappen = [['Leads', f.leads], ['Contacten', f.contacten], ['Afspraken', f.afspraken], ['Offertes', f.offertes.totaal], ["Orders in auto's", f.orders.totaal]];
-    var max = Math.max(1, Math.max.apply(null, stappen.map(function (s) { return s[1]; })));
-    var funnel = '<div class="rap-funnel">' + stappen.map(function (s, i) {
-      return (i ? '<div class="rap-funnel__stap">' + ui.icoon('omlaag', true) + '<span>' + pct(deel(s[1], stappen[i - 1][1])) + '</span></div>' : '') +
-        '<div class="rap-funnel__regel"><span>' + esc(s[0]) + '</span><span class="rap-funnel__baan"><span style="width:' + (s[1] / max * 100) + '%"></span></span>' +
-        '<span class="rap-funnel__getal">' + s[1] + '</span></div>';
-    }).join('') + '</div>';
-
-    /* Conversies per merkgroep */
-    var kolommen = GROEPEN.concat(['totaal']);
-    var conv = kolommen.map(function (g) { return conversies(f, g); });
-    var convTabel = '<table class="tabel rap-tabel"><thead><tr><th>Conversie</th>' +
-      kolommen.map(function (g) { return '<th class="getal">' + (g === 'totaal' ? 'Totaal' : esc(g)) + '</th>'; }).join('') + '</tr></thead><tbody>' +
-      CONVERSIES.map(function (c) {
-        return '<tr><td>' + esc(c.naam) + '</td>' + conv.map(function (x) { return '<td class="getal">' + pct(x[c.id]) + '</td>'; }).join('') + '</tr>';
-      }).join('') + '</tbody></table>';
-
-    html += '<div class="raster raster--2 rap-blok">' +
-      '<div class="kaart"><div class="kaart__kop"><h2>Funnel</h2></div>' + funnel + '</div>' +
-      '<div class="kaart kaart--strak"><div class="rap-kaartkop"><h2>Conversies per merkgroep</h2></div><div class="rap-scroll">' + convTabel + '</div></div></div>';
-
-    /* Per accountmanager, zoals Ruurts Excel maar naast elkaar */
-    var groepKop = function (naam, tip, rechts) {
-      return '<th class="rap-groepkop rap-scheid" colspan="3">' + tabelkop(naam, tip, rechts) + '</th>';
-    };
-    var subKop = GROEPEN.map(function (g, i) { return '<th class="getal' + (i === 0 ? ' rap-scheid' : '') + '">' + esc(g) + '</th>'; }).join('');
-    var rij = function (naam, x, klasse) {
-      var cel = function (v, scheid) { return '<td class="getal' + (scheid ? ' rap-scheid' : '') + '">' + v + '</td>'; };
-      return '<tr' + (klasse ? ' class="' + klasse + '"' : '') + '><td>' + esc(naam) + '</td>' + cel(x.leads) + cel(x.contacten) + cel(x.afspraken) +
-        ['offertes', 'orders', 'lopend'].map(function (s) { return GROEPEN.map(function (g, i) { return cel(x[s][g], i === 0); }).join(''); }).join('') + '</tr>';
-    };
-    var amTabel = '<table class="tabel rap-tabel"><thead><tr>' +
-      '<th rowspan="2">Accountmanager</th>' +
-      '<th rowspan="2" class="getal">' + tabelkop('Leads', TIPS.leads) + '</th>' +
-      '<th rowspan="2" class="getal">' + tabelkop('Contacten', TIPS.contacten) + '</th>' +
-      '<th rowspan="2" class="getal">' + tabelkop('Afspraken', TIPS.afspraken) + '</th>' +
-      groepKop('Offertes') + groepKop("Orders in auto's") + groepKop('Lopend', TIPS.lopend, true) +
-      '</tr><tr>' + subKop + subKop + subKop + '</tr></thead><tbody>' +
-      CRM.BEHANDELAARS.map(function (b) { return rij(b.naam, tel(idx, m, zo, b.id, true), staat.beh === b.id ? 'is-gekozen' : ''); }).join('') +
-      rij('Totaal', beh ? tel(idx, m, zo, null, true) : f, 'rap-totaal') + '</tbody></table>';
-    html += '<div class="kaart kaart--strak rap-blok"><div class="rap-kaartkop"><h2>Per accountmanager</h2></div><div class="rap-scroll">' + amTabel + '</div></div>';
-
-    /* Trend: laatste 12 weken tot en met de gekozen week */
-    var weken = [];
-    for (var k = 11; k >= 0; k--) {
-      var mk = D.plus(m, -7 * k), fk = tel(idx, mk, D.plus(mk, 6), beh, false);
-      weken.push({ week: D.week(mk), leads: fk.leads, orders: fk.orders.totaal, label: weekLabel(mk) });
-    }
-    var labels = weken.map(function (w) { return String(w.week); });
-    html += '<div class="raster raster--2 rap-blok">' +
-      '<div class="kaart"><div class="kaart__kop"><h2>Leads per week</h2></div>' +
-      staafgrafiek(weken.map(function (w) { return w.leads; }), labels, 11, weken.map(function (w) { return w.label + ': ' + w.leads + ' leads'; })) + '</div>' +
-      '<div class="kaart"><div class="kaart__kop"><h2>Orders per week in auto\'s</h2></div>' +
-      staafgrafiek(weken.map(function (w) { return w.orders; }), labels, 11, weken.map(function (w) { return w.label + ': ' + CRM.autos(w.orders); })) + '</div></div>';
-    return html;
+    return statgrid(170, rij.map(function (r) {
+      var waarde = r[3] ? r[1] + ' ' + AUTOS + (r[1] === 1 ? 'auto' : "auto's") + '</span>' : String(r[1]);
+      return tegel(r[0], waarde, trendRelatief(r[1], r[2], p.vorige + ': ' + (r[3] ? CRM.autos(r[2]) : r[2]) + '.'));
+    }).join(''));
   }
 
-  /* ---------- Maand ---------- */
-  function ordersPerMaand(idx, jaar, beh, g, totDag) {
-    var uit = [];
-    for (var mnd = 0; mnd < 12; mnd++) {
-      var van = jaar + '-' + String(mnd + 1).padStart(2, '0') + '-01';
-      if (van > totDag) { uit.push(null); continue; }
-      uit.push(tel(idx, van, laatsteDag(jaar, mnd), beh, false).orders[g]);
-    }
-    return uit;
-  }
-
-  function tabMaand(idx) {
-    var jaar = gekozenJaar(idx), beh = staat.beh || null, g = staat.groep === 'alle' ? 'totaal' : staat.groep, nu = D.vandaag();
-    var som = { leads: 0, contacten: 0, afspraken: 0, offertes: 0, orders: 0 }, ietsGeteld = false;
-    var cel = function (v) { return '<td class="getal">' + v + '</td>'; };
-    var convCellen = function (x) {
-      var c = conversies({ leads: x.leads, contacten: x.contacten, afspraken: x.afspraken, offertes: { totaal: x.offertes, Toyota: x.offertes, BYD: x.offertes, Overig: x.offertes }, orders: { totaal: x.orders, Toyota: x.orders, BYD: x.orders, Overig: x.orders } }, 'totaal');
-      return CONVERSIES.map(function (k, i) { return '<td class="getal' + (i === 0 ? ' rap-scheid' : '') + '">' + pct(c[k.id]) + '</td>'; }).join('');
-    };
-    var rijen = D.MAANDEN.map(function (naam, mnd) {
-      var van = jaar + '-' + String(mnd + 1).padStart(2, '0') + '-01';
-      var titel = naam.charAt(0).toUpperCase() + naam.slice(1);
-      if (van > nu) return '<tr class="rap-later"><td>' + esc(titel) + '</td>' + '<td></td>'.repeat(5) + '<td class="rap-scheid"></td>' + '<td></td>'.repeat(4) + '</tr>';
-      var f = tel(idx, van, laatsteDag(jaar, mnd), beh, false);
-      var x = { leads: f.leads, contacten: f.contacten, afspraken: f.afspraken, offertes: f.offertes[g], orders: f.orders[g] };
-      Object.keys(som).forEach(function (k) { som[k] += x[k]; });
-      ietsGeteld = true;
-      return '<tr><td>' + esc(titel) + '</td>' + cel(x.leads) + cel(x.contacten) + cel(x.afspraken) + cel(x.offertes) + cel(x.orders) + convCellen(x) + '</tr>';
-    });
-    var totaal = ietsGeteld
-      ? '<tr class="rap-totaal"><td>Totaal</td>' + cel(som.leads) + cel(som.contacten) + cel(som.afspraken) + cel(som.offertes) + cel(som.orders) + convCellen(som) + '</tr>'
-      : '';
-    var tabel = '<table class="tabel rap-tabel"><thead><tr><th rowspan="2">Maand</th>' +
-      '<th rowspan="2" class="getal">Leads</th><th rowspan="2" class="getal">Contacten</th><th rowspan="2" class="getal">Afspraken</th>' +
-      '<th rowspan="2" class="getal">Offertes</th><th rowspan="2" class="getal">Orders in auto\'s</th>' +
-      '<th colspan="5" class="rap-groepkop rap-scheid">Conversie</th></tr><tr>' +
-      CONVERSIES.map(function (c, i) { return '<th class="getal rap-kopbreek' + (i === 0 ? ' rap-scheid' : '') + '">' + esc(c.naam) + '</th>'; }).join('') +
-      '</tr></thead><tbody>' + rijen.join('') + totaal + '</tbody></table>';
-
-    var groepNaam = staat.groep === 'alle' ? '' : ' ' + staat.groep;
-    var html = '<div class="kaart kaart--strak rap-blok"><div class="rap-kaartkop"><h2>' + jaar + (groepNaam ? ',' + esc(groepNaam) : '') + '</h2></div><div class="rap-scroll">' + tabel + '</div></div>';
-
-    var dit = ordersPerMaand(idx, jaar, beh, g, nu), vorig = ordersPerMaand(idx, jaar - 1, beh, g, nu);
-    html += '<div class="kaart rap-blok"><div class="kaart__kop"><h2>Orders per maand in auto\'s' + esc(groepNaam ? ',' + groepNaam : '') + '</h2></div>' +
-      lijngrafiek(D.MAANDEN_KORT, [
-        { naam: String(jaar - 1), waarden: vorig, kleur: 'var(--line-strong)', punten: true },
-        { naam: String(jaar), waarden: dit, kleur: 'var(--ink)', punten: true }
-      ], "auto's") + '</div>';
-    return html;
-  }
-
-  /* ---------- Jaar en doelen ---------- */
-  function tabJaar(idx) {
-    var jaar = gekozenJaar(idx), vj = jaar - 1, nu = D.vandaag(), hj = huidigJaar(), beh = staat.beh || null;
-    var peil, fractie;
-    if (jaar < hj) { peil = jaar + '-12-31'; fractie = 1; }
-    else if (jaar === hj) { peil = nu; fractie = (D.verschil(nu, jaar + '-01-01') + 1) / dagenInJaar(jaar); }
-    else { peil = zelfdeDag(jaar, nu.slice(5)); fractie = 0; }
-    var peilVorig = zelfdeDag(vj, peil.slice(5));
-
-    var dit = tel(idx, jaar + '-01-01', peil, beh, false);
-    var vorig = tel(idx, vj + '-01-01', peilVorig, beh, false);
-    var heelVorig = tel(idx, vj + '-01-01', vj + '-12-31', beh, false);
-    var doelen = (CRM.store.doelen() || {})[jaar] || {};
-    var doelVan = function (g) {
-      if (g !== 'totaal') { var d = Number(doelen[g]); return doelen[g] != null && doelen[g] !== '' && isFinite(d) ? d : null; }
-      var gezet = GROEPEN.map(doelVan).filter(function (d) { return d != null; });
-      return gezet.length ? gezet.reduce(function (a, b) { return a + b; }, 0) : null;
-    };
-
-    /* Kaarten per merkgroep en totaal */
-    var kaarten = GROEPEN.concat(['totaal']).map(function (g) {
-      var doel = doelVan(g), echt = dit.orders[g];
-      var aandeel = doel ? echt / doel : null;
-      var schema = doel != null ? Math.round(doel * fractie) : null;
-      var prognose = fractie > 0 ? Math.round(echt / fractie) : null;
-      var label = '';
-      if (!beh && doel && fractie > 0) {
-        var goed = echt >= schema;
-        label = fractie === 1
-          ? '<span class="badge ' + (goed ? 'badge--groen' : 'badge--amber') + '">' + (goed ? 'Doel gehaald' : 'Doel niet gehaald') + '</span>'
-          : '<span class="badge ' + (goed ? 'badge--groen' : 'badge--amber') + '">' + (goed ? 'Voor op schema' : 'Achter op schema') + '</span>';
+  /* ---------- Funnel van het jaar tot de peildag ---------- */
+  function funnel(jaar, fj, fv) {
+    var stappen = [['Leads', fj.leads], ['Contacten', fj.contacten], ['Afspraken', fj.afspraken], ['Offertes', fj.offertes.totaal], ['Orders', fj.orders.totaal]];
+    var c = conversies(fj, 'totaal'), cv = conversies(fv, 'totaal'), id = 'rap-tip-' + (++tipNr);
+    var rijen = stappen.map(function (s, i) {
+      var breed = fj.leads ? Math.min(100, s[1] / fj.leads * 100) : 0, conv = '';
+      if (i) {
+        var k = NAAR[i - 1][0], nu = c[k], toen = cv[k], tr = '';
+        if (nu != null && toen != null) {
+          var pt = Math.round(nu * 100) - Math.round(toen * 100);
+          tr = ' ' + trend(pt, Math.abs(pt) + '%', (jaar - 1) + ': ' + pct(toen) + '.', 16);
+        }
+        conv = '<li class="adg-funnel__conv"><strong>' + pct(nu) + '</strong> ' + NAAR[i - 1][1] + tr + '</li>';
       }
-      var naam = g === 'totaal' ? 'Totaal' : g;
-      var veld = g === 'totaal'
-        ? '<dd>' + (doel != null ? doel : STREEP) + '</dd>'
-        : '<dd><input type="number" min="0" step="1" inputmode="numeric" class="invoer invoer--klein rap-doelveld" id="rap-doel-' + g + '" data-doel="' + g + '" value="' + (doel != null ? doel : '') + '"></dd>';
-      return '<div class="kaart rap-doel"><div class="kaart__kop"><h2>' + esc(naam) + '</h2>' + label + '</div>' +
-        '<p class="kpi__waarde">' + echt + '</p>' +
-        '<p class="kpi__sub">' + (echt === 1 ? 'auto' : "auto's") + (aandeel != null ? ', ' + pct(aandeel) + ' van het doel' : '') + '</p>' +
-        '<div class="voortgang' + (label && echt >= schema ? ' voortgang--groen' : '') + ' rap-voortgang"><span style="width:' + Math.min(100, (aandeel || 0) * 100) + '%"></span></div>' +
-        '<dl class="rap-cijfers"><dt>' + (g === 'totaal' ? 'Doel' : '<label for="rap-doel-' + g + '">Doel</label>') + '</dt>' + veld +
-        (beh ? '' : '<dt>Volgens schema</dt><dd>' + (schema != null ? schema : STREEP) + '</dd>') +
-        '<dt>Prognose ' + jaar + '</dt><dd>' + (prognose != null ? prognose : STREEP) + '</dd></dl></div>';
+      return conv + '<li class="adg-funnel__row"><span class="adg-funnel__label">' + s[0] + '</span><span class="adg-funnel__bar" style="width:' +
+        Math.round(breed * 10) / 10 + '%"></span><span class="adg-funnel__value">' + s[1] + '</span></li>';
     }).join('');
-    var html = '<div class="rap-doelen rap-blok">' + kaarten + '</div>';
-
-    /* Jaar op jaar */
-    var kopDit = jaar + ' t/m ' + dagMaand(peil), kopVorig = vj + ' t/m ' + dagMaand(peilVorig);
-    var yoy = '<table class="tabel rap-tabel"><thead><tr><th>Merkgroep</th><th class="getal">' + esc(kopDit) + '</th><th class="getal">' + esc(kopVorig) +
-      '</th><th class="getal">Verschil</th><th class="getal">Verschil in %</th><th class="getal">Heel ' + vj + '</th></tr></thead><tbody>' +
-      GROEPEN.concat(['totaal']).map(function (g) {
-        var a = dit.orders[g], b = vorig.orders[g];
-        return '<tr' + (g === 'totaal' ? ' class="rap-totaal"' : '') + '><td>' + (g === 'totaal' ? 'Totaal' : esc(g)) + '</td><td class="getal">' + a + '</td><td class="getal">' + b +
-          '</td><td class="getal">' + plusMin(a - b) + '</td><td class="getal">' + plusMinPct(a, b) + '</td><td class="getal">' + heelVorig.orders[g] + '</td></tr>';
-      }).join('') + '</tbody></table>';
-
-    /* Cumulatief per maand, met de doellijn */
-    var cumul = function (reeks) { var s = 0; return reeks.map(function (v) { if (v == null) return null; s += v; return s; }); };
-    var ditMaand = jaar > hj ? new Array(12).fill(null) : ordersPerMaand(idx, jaar, beh, 'totaal', peil);
-    var vorigMaand = ordersPerMaand(idx, vj, beh, 'totaal', vj + '-12-31');
-    var reeksen = [
-      { naam: String(vj), waarden: cumul(vorigMaand), kleur: 'var(--line-strong)', punten: true },
-      { naam: String(jaar), waarden: cumul(ditMaand), kleur: 'var(--ink)', punten: true }
-    ];
-    var doelTotaal = doelVan('totaal');
-    if (!beh && doelTotaal) reeksen.push({ naam: 'Doel', waarden: D.MAANDEN.map(function (x, i) { return Math.round(doelTotaal * (i + 1) / 12 * 10) / 10; }), kleur: 'var(--success)', streep: true });
-
-    html += '<div class="raster raster--2 rap-blok">' +
-      '<div class="kaart kaart--strak"><div class="rap-kaartkop"><h2>Jaar op jaar in auto\'s</h2></div><div class="rap-scroll">' + yoy + '</div></div>' +
-      '<div class="kaart"><div class="kaart__kop"><h2>Orders opgeteld per maand</h2></div>' + lijngrafiek(D.MAANDEN_KORT, reeksen, "auto's") + '</div></div>';
-
-    /* Per accountmanager */
-    var allesDit = beh ? tel(idx, jaar + '-01-01', peil, null, false) : dit;
-    var allesVorig = beh ? tel(idx, vj + '-01-01', peilVorig, null, false) : vorig;
-    var amRij = function (naam, a, b, klasse) {
-      var x = a.orders.totaal, y = b.orders.totaal;
-      return '<tr' + (klasse ? ' class="' + klasse + '"' : '') + '><td>' + esc(naam) + '</td><td class="getal">' + x + '</td><td class="getal">' + y +
-        '</td><td class="getal">' + plusMin(x - y) + '</td><td class="getal">' + pct(deel(x, allesDit.orders.totaal)) +
-        '</td><td class="getal">' + pct(deel(x, a.leads)) + '</td></tr>';
-    };
-    var am = '<table class="tabel rap-tabel"><thead><tr><th>Accountmanager</th><th class="getal">' + esc(kopDit) + '</th><th class="getal">' + esc(kopVorig) +
-      '</th><th class="getal">Verschil</th><th class="getal">Aandeel</th><th class="getal">Lead naar order</th></tr></thead><tbody>' +
-      CRM.BEHANDELAARS.map(function (b) {
-        return amRij(b.naam, tel(idx, jaar + '-01-01', peil, b.id, false), tel(idx, vj + '-01-01', peilVorig, b.id, false), staat.beh === b.id ? 'is-gekozen' : '');
-      }).join('') + amRij('Totaal', allesDit, allesVorig, 'rap-totaal') + '</tbody></table>';
-    html += '<div class="kaart kaart--strak rap-blok"><div class="rap-kaartkop"><h2>Orders per accountmanager in auto\'s</h2></div><div class="rap-scroll">' + am + '</div></div>';
-    return html;
+    return '<section class="adg-card" aria-labelledby="rap-funnel"><div class="adg-card__head"><h2 class="adg-card__title" id="rap-funnel">Funnel ' + jaar + '</h2>' +
+      '<span class="adg-tip"><button class="adg-tip__trigger" type="button" aria-label="Hoe telt dit" aria-describedby="' + id + '">' + ui.icoon('help', false, 18) + '</button>' +
+      '<span class="adg-tip__bubble" role="tooltip" id="' + id + '">Leads en contacten tellen bedrijven, offertes trajecten en orders auto\'s.</span></span></div>' +
+      '<ol class="adg-funnel">' + rijen + '</ol></section>';
   }
 
-  /* ---------- Toyota NL: "Salesfunnel MKB" ---------- */
+  /* ---------- Jaardoel per merkgroep ---------- */
+  function doelVan(doelen, g) { var d = Number(doelen[g]); return doelen[g] != null && doelen[g] !== '' && isFinite(d) ? d : null; }
+  function tolerantie() {
+    var t = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--target-tolerance'));
+    return isFinite(t) ? t / 100 : undefined;
+  }
+
+  function jaardoel(jaar, peil, fj) {
+    if (staat.beh) return '';
+    var doelen = (CRM.store.doelen() || {})[jaar] || {};
+    var fractie = Math.min(1, (D.verschil(peil, jaar + '-01-01') + 1) / dagenInJaar(jaar)), tol = tolerantie();
+    var balken = GROEPEN.filter(function (g) { return doelVan(doelen, g); }).map(function (g) {
+      var doel = doelVan(doelen, g), echt = fj.orders[g], verwacht = Math.round(doel * fractie);
+      var st = ADGApps.targetState(echt, doel, fractie, tol), tekst, icoon;
+      if (echt >= doel) { st = 'good'; tekst = 'Doel gehaald'; icoon = 'check-circle'; }
+      else if (st === 'good') { tekst = 'Ligt op schema'; icoon = 'check-circle'; }
+      else {
+        tekst = fractie >= 1 ? CRM.autos(doel - echt) + ' onder het doel' : 'Loopt ' + CRM.autos(verwacht - echt) + ' achter';
+        icoon = st === 'far' ? 'alert' : 'clock';
+      }
+      return '<div class="adg-target adg-target--' + st + '"><div class="adg-target__head"><span class="adg-target__name">' + esc(g) + '</span>' +
+        '<span class="adg-target__nums"><strong>' + echt + '</strong> van ' + CRM.autos(doel) + '</span></div>' +
+        '<div class="adg-target__track" role="img" aria-label="' + echt + ' van ' + doel + ', verwacht ' + verwacht + '">' +
+        '<span class="adg-target__fill" style="width:' + Math.round(Math.min(100, echt / doel * 100)) + '%"></span>' +
+        '<span class="adg-target__mark" style="left:' + Math.round(fractie * 100) + '%"></span></div>' +
+        '<span class="adg-target__state">' + ui.icoon(icoon, true) + esc(tekst) + '</span></div>';
+    }).join('');
+    return '<section class="adg-card adg-stack" style="gap:24px" aria-labelledby="rap-doel"><div class="adg-card__head" style="margin-bottom:0">' +
+      '<h2 class="adg-card__title" id="rap-doel">Jaardoel per merkgroep</h2>' + knopIcoon('edit', 'Jaardoel aanpassen', 'data-actie="doelen"', false, 'margin:-6px 0') + '</div>' +
+      (balken || '<p>Nog geen jaardoel voor ' + jaar + '.</p>') + '</section>';
+  }
+
+  function doelDialoog() {
+    var nu = huidigJaar(), basis = D.jaar(periode().peil), jaren = basis === nu ? [nu, nu + 1] : [basis];
+    var velden = function (jaar) {
+      var doelen = (CRM.store.doelen() || {})[jaar] || {};
+      return GROEPEN.map(function (g) {
+        var d = doelVan(doelen, g);
+        return '<div class="adg-field"><label class="adg-label" for="rap-doel-' + g + '">' + esc(g) + '</label>' +
+          '<input class="adg-input" type="number" min="0" step="1" inputmode="numeric" id="rap-doel-' + g + '" name="' + g + '" value="' + (d != null ? d : '') + '"></div>';
+      }).join('');
+    };
+    var keuze = jaren.length > 1
+      ? '<div class="adg-field"><label class="adg-label" for="rap-doel-jaar">Jaar</label><select class="adg-select" id="rap-doel-jaar">' + ui.opties(jaren, basis) + '</select></div>'
+      : '';
+    var d = ui.dialoog({
+      titel: 'Jaardoel in auto\'s',
+      inhoud: '<div class="adg-stack">' + keuze + '<div class="adg-fieldgrid" data-velden>' + velden(basis) + '</div></div>',
+      knoppen: [{ tekst: 'Annuleren' }, {
+        tekst: 'Opslaan', soort: 'primair', doe: function (el) {
+          var jaar = jaren.length > 1 ? Number(el.querySelector('#rap-doel-jaar').value) : basis;
+          var oud = (CRM.store.doelen() || {})[jaar] || {}, w = ui.waarden(el.querySelector('[data-velden]'));
+          GROEPEN.forEach(function (g) {
+            var waarde = w[g] == null || !isFinite(w[g]) ? null : Math.max(0, Math.round(w[g]));
+            if (doelVan(oud, g) !== waarde) CRM.store.zetDoel(jaar, g, waarde);
+          });
+        }
+      }]
+    });
+    var sel = d.el.querySelector('#rap-doel-jaar');
+    if (sel) sel.addEventListener('change', function () { d.el.querySelector('[data-velden]').innerHTML = velden(Number(sel.value)); });
+  }
+
+  /* ---------- Jaar op jaar ---------- */
+  function jaarOpJaar(jaar, kopTekst, fj, fv) {
+    var rijen = [['Leads', fj.leads, fv.leads], ['Afspraken', fj.afspraken, fv.afspraken], ['Offertes', fj.offertes.totaal, fv.offertes.totaal], ["Orders (auto's)", fj.orders.totaal, fv.orders.totaal]];
+    return '<section class="adg-card" aria-labelledby="rap-jj"><h2 class="adg-card__title" id="rap-jj" style="margin-bottom:12px">Jaar op jaar</h2><div style="overflow-x:auto">' +
+      '<table class="rap-table"><thead><tr><th scope="col">' + esc(kopTekst) + '</th><th scope="col">' + jaar + '</th><th scope="col">' + (jaar - 1) + '</th><th scope="col">Verschil</th></tr></thead><tbody>' +
+      rijen.map(function (r) {
+        return '<tr><th scope="row">' + esc(r[0]) + '</th><td class="adg-num">' + r[1] + '</td><td class="adg-num">' + r[2] + '</td><td>' +
+          (r[2] ? trendRelatief(r[1], r[2], null, 16) : STREEP) + '</td></tr>';
+      }).join('') + '</tbody></table></div></section>';
+  }
+
+  /* ---------- Week, maand en jaar ---------- */
+  function overzicht(idx) {
+    var p = periode(), beh = staat.beh || null, jaar = D.jaar(p.peil), vj = jaar - 1;
+    var fj = tel(idx, jaar + '-01-01', p.peil, beh, false), fv = tel(idx, vj + '-01-01', zelfdeDag(vj, p.peil.slice(5)), beh, false);
+    var kopTekst = perWeek() ? 'Tot en met week ' + D.week(staat.week)
+      : staat.tab === 'maand' && p.peil === laatsteDag(D.jaar(staat.maand), D.maand(staat.maand)) ? 'Tot en met ' + D.MAANDEN[D.maand(staat.maand)]
+      : 'Tot en met ' + dagMaand(p.peil);
+    return tegels(idx, p) +
+      '<div class="rap-grid">' + funnel(jaar, fj, fv) +
+      '<div class="adg-stack">' + jaardoel(jaar, p.peil, fj) + jaarOpJaar(jaar, kopTekst, fj, fv) + '</div></div>';
+  }
+
+  /* ---------- Toyota-funnel: "Salesfunnel MKB" voor Toyota NL ---------- */
   function toyotaCijfers(idx) {
     var m = staat.week, zo = D.plus(m, 6), f = tel(idx, m, zo, staat.beh || null, true);
     var fasen = [['Leads', f.leads], ['Contacten', f.contacten], ['Afspraken', f.afspraken], ['Offertes', f.offertes.Toyota], ['Orders', f.orders.Toyota]];
@@ -538,17 +406,18 @@
     };
   }
 
-  function tabToyota(idx) {
+  function toyota(idx) {
     var c = toyotaCijfers(idx);
-    var tabel = '<table class="tabel rap-tabel"><thead><tr>' + c.kop.map(function (k, i) { return '<th' + (i ? ' class="getal"' : '') + '>' + esc(k) + '</th>'; }).join('') +
-      '</tr></thead><tbody>' + c.rijen.map(function (r) {
-        return '<tr>' + r.map(function (v, i) { return i ? '<td class="getal">' + esc(v) + '</td>' : '<td>' + esc(v) + '</td>'; }).join('') + '</tr>';
+    var tabel = '<table class="rap-table"><thead><tr>' + c.kop.map(function (k) { return '<th scope="col">' + esc(k) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      c.rijen.map(function (r) {
+        return '<tr><th scope="row">' + esc(r[0]) + '</th>' + r.slice(1).map(function (v) { return '<td class="adg-num">' + esc(v) + '</td>'; }).join('') + '</tr>';
       }).join('') + '</tbody></table>';
-    return '<div class="kaart kaart--strak rap-blok"><div class="rap-kaartkop"><h2>Salesfunnel MKB</h2><div class="paginakop__acties">' +
-      '<button type="button" class="knop knop--secundair knop--klein" data-actie="kopieer">' + ui.icoon('kopieer', true) + 'Kopieer tabel</button>' +
-      '<button type="button" class="knop knop--secundair knop--klein" data-actie="csv">' + ui.icoon('download', true) + 'Download csv</button></div></div>' +
-      '<div class="rap-scroll">' + tabel + '</div></div>' +
-      '<div class="raster raster--3 rap-blok">' + c.kern.map(function (k) { return kpi(k[0], k[1]); }).join('') + '</div>';
+    return '<div class="adg-stack"><section class="adg-card" aria-labelledby="rap-toyota"><div class="adg-card__head"><h2 class="adg-card__title" id="rap-toyota">Salesfunnel MKB</h2>' +
+      '<div class="adg-row" style="gap:8px">' +
+      '<button type="button" class="adg-btn adg-btn--secondary adg-btn--sm" data-actie="kopieer">' + ui.icoon('kopieer', false, 18) + 'Kopieer tabel</button>' +
+      '<button type="button" class="adg-btn adg-btn--secondary adg-btn--sm" data-actie="csv">' + ui.icoon('download', false, 18) + 'Download csv</button></div></div>' +
+      '<div style="overflow-x:auto">' + tabel + '</div></section>' +
+      statgrid(200, c.kern.map(function (k) { return tegel(k[0], esc(k[1])); }).join('')) + '</div>';
   }
 
   function toyotaExport(scheiding) {
@@ -588,81 +457,127 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
 
-  /* ---------- Tekenen ---------- */
+  /* ---------- Marktbereik ----------
+     Het marktbestand (MKB-hoofdkantoren met 1 tot 99 auto's in ons rayon) naast het CRM, gekoppeld op KvK.
+     Gesproken: een echte activiteit in het gekozen jaar, door wie dan ook. Een gekozen accountmanager
+     beperkt de markt tot zijn rayon. */
+  function duizend(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+  /* Onder de 10% een decimaal: 12 van 5.846 is 0,2%, geen 0% */
+  function pctMarkt(x) {
+    if (x == null || !isFinite(x)) return STREEP;
+    return x > 0 && x < 0.1 ? String(Math.round(x * 1000) / 10).replace('.', ',') + '%' : pct(x);
+  }
+
+  function markt(idx) {
+    var jaar = staat.jaar, beh = staat.beh || null;
+    var opKvk = {};
+    CRM.store.alle('bedrijven').forEach(function (b) { var k = CRM.kvk(b.kvk); if (k) opKvk[k] = b.id; });
+    var gesproken = {}, lijst = idx.leads, eind = voorbij(lijst, jaar + '-12-31');
+    for (var i = vanaf(lijst, jaar + '-01-01'); i < eind; i++) if (lijst[i].e) gesproken[lijst[i].b] = true;
+
+    function leeg() { return { markt: 0, crm: 0, gesproken: 0, groot: 0, grootGesproken: 0 }; }
+    var perKlasse = {}, perAm = {}, rayon = leeg();
+    CRM.MARKT_WAGENPARK.forEach(function (k) { perKlasse[k.id] = leeg(); });
+    CRM.BEHANDELAARS.forEach(function (b) { perAm[b.id] = leeg(); });
+    var grootKlassen = { '10-14': 1, '15-24': 1, '25-49': 1, '50-99': 1 };
+
+    CRM.markt.alle().forEach(function (m) {
+      var id = opKvk[m.kvk], groot = !!grootKlassen[m.wagenpark], sprak = !!(id && gesproken[id]);
+      var bakken = [perAm[m.accountmanager]];
+      if (!beh || m.accountmanager === beh) bakken.push(perKlasse[m.wagenpark], rayon);
+      bakken.forEach(function (x) {
+        if (!x) return;
+        x.markt++; if (id) x.crm++; if (sprak) x.gesproken++;
+        if (groot) { x.groot++; if (sprak) x.grootGesproken++; }
+      });
+    });
+
+    var html = statgrid(200,
+      tegel('In de markt', duizend(rayon.markt), esc(duizend(rayon.groot) + " met 10 of meer auto's")) +
+      tegel('In het CRM', duizend(rayon.crm), esc(pctMarkt(deel(rayon.crm, rayon.markt)) + ' van de markt')) +
+      tegel('Gesproken in ' + jaar, duizend(rayon.gesproken), esc(pctMarkt(deel(rayon.gesproken, rayon.markt)) + ' van de markt')) +
+      tegel("10 of meer auto's", duizend(rayon.grootGesproken) + ' ' + AUTOS + 'van ' + duizend(rayon.groot) + '</span>', esc(pctMarkt(deel(rayon.grootGesproken, rayon.groot)) + ' gesproken')));
+
+    var cel = function (v) { return '<td class="adg-num">' + v + '</td>'; };
+    var cellen = function (x) { return cel(duizend(x.markt)) + cel(duizend(x.crm)) + cel(duizend(x.gesproken)) + cel(pctMarkt(deel(x.gesproken, x.markt))); };
+    var kolommen = '<th scope="col">In de markt</th><th scope="col">In het CRM</th><th scope="col">Gesproken</th><th scope="col">Bereik</th>';
+    var kaart = function (id, titel, tip, tabel) {
+      var tipId = 'rap-tip-' + (++tipNr);
+      return '<section class="adg-card" aria-labelledby="' + id + '"><div class="adg-card__head" style="margin-bottom:12px"><h2 class="adg-card__title" id="' + id + '">' + esc(titel) + '</h2>' +
+        (tip ? '<span class="adg-tip"><button class="adg-tip__trigger" type="button" aria-label="Hoe telt dit" aria-describedby="' + tipId + '">' + ui.icoon('help', false, 18) + '</button>' +
+          '<span class="adg-tip__bubble" role="tooltip" id="' + tipId + '">' + esc(tip) + '</span></span>' : '') +
+        '</div><div style="overflow-x:auto">' + tabel + '</div></section>';
+    };
+
+    var tabelKlasse = '<table class="rap-table"><thead><tr><th scope="col">Wagenpark</th>' + kolommen + '</tr></thead><tbody>' +
+      CRM.MARKT_WAGENPARK.map(function (k) { return '<tr><th scope="row">' + esc(k.id) + ' auto\'s</th>' + cellen(perKlasse[k.id]) + '</tr>'; }).join('') +
+      '<tr><th scope="row">Totaal</th>' + cellen(rayon) + '</tr></tbody></table>';
+
+    var alleAm = leeg();
+    CRM.BEHANDELAARS.forEach(function (b) { Object.keys(alleAm).forEach(function (k) { alleAm[k] += perAm[b.id][k]; }); });
+    var amCellen = function (x) { return cellen(x) + cel(pctMarkt(deel(x.grootGesproken, x.groot))); };
+    var tabelAm = '<table class="rap-table"><thead><tr><th scope="col">Accountmanager</th>' + kolommen + '<th scope="col">Bereik bij 10+</th></tr></thead><tbody>' +
+      CRM.BEHANDELAARS.map(function (b) { return '<tr><th scope="row">' + esc(b.kort) + '</th>' + amCellen(perAm[b.id]) + '</tr>'; }).join('') +
+      '<tr><th scope="row">Totaal</th>' + amCellen(alleAm) + '</tr></tbody></table>';
+
+    var tip = 'Gesproken: bedrijven uit het marktbestand met een gesprek, mail, app of bezoek in ' + jaar + '. Pogingen tellen niet.';
+    var wie = beh ? ', rayon ' + (CRM.behandelaar(beh) || { kort: beh }).kort : '';
+    return html + '<div class="rap-grid">' + kaart('rap-klasse', 'Per wagenpark' + wie, tip, tabelKlasse) + kaart('rap-am', 'Per accountmanager', null, tabelAm) + '</div>';
+  }
+
+  /* ---------- Tekenen en bediening ---------- */
   function inhoud(idx) {
-    if (staat.tab === 'maand') return tabMaand(idx);
-    if (staat.tab === 'jaar') return tabJaar(idx);
-    if (staat.tab === 'toyota') return tabToyota(idx);
-    return tabWeek(idx);
+    if (staat.tab === 'markt') return markt(idx);
+    if (staat.tab === 'toyota') return toyota(idx);
+    return overzicht(idx);
   }
 
-  function pagina() { return document.getElementById('pagina'); }
-
-  function teken(el) {
-    var top = el.scrollTop, idx = bouwIndex();
-    staat.jaar = gekozenJaar(idx);
-    el.innerHTML = '<div class="rap">' + kop(idx) + '<div class="rap-inhoud">' + inhoud(idx) + '</div></div>';
-    koppel(el.firstElementChild);
-    el.scrollTop = top;
+  function stap(n) {
+    if (perWeek()) staat.week = kleinste(D.plus(staat.week, 7 * n), huidigeWeek());
+    else if (staat.tab === 'maand') staat.maand = kleinste(D.plusMaanden(staat.maand, n), huidigeMaand());
+    else staat.jaar = Math.min(staat.jaar + n, huidigJaar());
   }
 
-  function bewaarDoel(veld) {
-    var jaar = staat.jaar, groep = veld.dataset.doel, ruw = veld.value.trim();
-    var waarde = ruw === '' ? null : Math.max(0, Math.round(Number(ruw)));
-    if (waarde !== null && !isFinite(waarde)) return;
-    var nu = ((CRM.store.doelen() || {})[jaar] || {})[groep];
-    if ((nu == null ? null : Number(nu)) === waarde) return;
-    /* Na de focuswissel bewaren, zodat ververs() het veld kan terugvinden waar iemand nu in typt */
-    setTimeout(function () { CRM.store.zetDoel(jaar, groep, waarde); }, 0);
+  function teken() {
+    if (!houder) return;
+    var scroller = document.querySelector('.adg-main'), top = scroller ? scroller.scrollTop : 0, idx = bouwIndex();
+    tipNr = 0;
+    var w = document.createElement('div');
+    w.className = 'rap';
+    w.innerHTML = kop(idx) + inhoud(idx);
+    houder.replaceChildren(w);
+    w.addEventListener('click', klik);
+    if (window.ADGApps) ADGApps.tooltips(w);
+    if (scroller) scroller.scrollTop = top;
   }
 
-  function koppel(wortel) {
-    wortel.addEventListener('click', function (e) {
-      var k = e.target.closest('button');
-      if (!k || k.disabled || !wortel.contains(k)) return;
-      var d = k.dataset;
-      if (d.tab) { if (d.tab !== staat.tab) CRM.ga('rapportage' + (d.tab === 'week' ? '' : '/' + d.tab)); return; }
-      if (d.beh != null) { staat.beh = d.beh; teken(pagina()); return; }
-      if (d.week) {
-        var nu = huidigeWeek();
-        staat.week = d.week === 'nu' ? nu : D.plus(staat.week, 7 * Number(d.week));
-        if (staat.week > nu) staat.week = nu;
-        teken(pagina()); return;
-      }
-      if (d.jaar) { staat.jaar = Number(d.jaar); teken(pagina()); return; }
-      if (d.groep) { staat.groep = d.groep; teken(pagina()); return; }
-      if (d.actie === 'kopieer') kopieer();
-      if (d.actie === 'csv') downloadCsv();
-    });
-    wortel.addEventListener('change', function (e) {
-      if (e.target.matches('[data-doel]')) bewaarDoel(e.target);
-    });
-    wortel.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter' && e.target.matches('[data-doel]')) { e.preventDefault(); e.target.blur(); }
-    });
+  function klik(e) {
+    var k = e.target.closest('button');
+    if (!k || k.disabled) return;
+    var groep = k.closest('.adg-segmented');
+    if (groep) {
+      var v = k.dataset.value;
+      if (groep.dataset.rol === 'periode') { if (v !== staat.tab) CRM.ga('rapportage' + (v === 'week' ? '' : '/' + v)); }
+      else if (groep.dataset.rol === 'beh' && v !== staat.beh) { staat.beh = v; teken(); }
+      return;
+    }
+    if (k.dataset.stap) { stap(Number(k.dataset.stap)); teken(); return; }
+    if (k.dataset.actie === 'kopieer') kopieer();
+    else if (k.dataset.actie === 'csv') downloadCsv();
+    else if (k.dataset.actie === 'doelen') doelDialoog();
   }
 
   CRM.registreer('rapportage', {
     render: function (el, route) {
       var t = route && route.delen ? route.delen[0] : '';
-      staat.tab = TABS.some(function (x) { return x.id === t; }) ? t : 'week';
+      staat.tab = PERIODES.some(function (x) { return x[0] === t; }) ? t : 'week';
       if (!staat.week || staat.week > huidigeWeek()) staat.week = huidigeWeek();
-      teken(el);
+      if (!staat.maand || staat.maand > huidigeMaand()) staat.maand = huidigeMaand();
+      if (!staat.jaar || staat.jaar > huidigJaar()) staat.jaar = huidigJaar();
+      houder = el;
+      teken();
     },
-    /* Na een wijziging: alleen de inhoud opnieuw, tabs en filters blijven staan. Scroll en een doelveld
-       waarin iemand typt blijven bewaard. */
-    ververs: function () {
-      var el = pagina(), wortel = el && el.querySelector('.rap');
-      if (!wortel) return this.render(el, CRM.route());
-      var top = el.scrollTop, actief = document.activeElement, typt = null;
-      if (actief && wortel.contains(actief) && actief.matches('[data-doel]')) typt = { groep: actief.dataset.doel, waarde: actief.value };
-      var idx = bouwIndex();
-      wortel.querySelector('.rap-inhoud').innerHTML = inhoud(idx);
-      el.scrollTop = top;
-      if (typt) {
-        var v = wortel.querySelector('[data-doel="' + typt.groep + '"]');
-        if (v) { v.value = typt.waarde; v.focus(); }
-      }
-    }
+    /* Na een wijziging opnieuw tekenen; de scrollpositie blijft staan */
+    ververs: function () { if (houder && houder.isConnected) teken(); }
   });
 })();

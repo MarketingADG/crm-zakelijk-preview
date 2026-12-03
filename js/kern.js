@@ -17,7 +17,7 @@
   }
 
   var SLEUTEL = 'adg-crm-zakelijk';
-  var DATAVERSIE = 8;
+  var DATAVERSIE = 9;
   var CRM = window.CRM = {};
 
   /* ---------- Vaste lijsten ---------- */
@@ -176,7 +176,7 @@
   }
   function schrijf() {
     try { localStorage.setItem(SLEUTEL, JSON.stringify(data)); }
-    catch (e) { CRM.ui.toast('Opslaan in de browser lukt niet. Wijzigingen blijven tot je de pagina sluit.'); }
+    catch (e) { CRM.ui.toast('Opslaan in de browser lukt niet, wijzigingen blijven tot je de pagina sluit'); }
   }
   CRM.store = {
     alle: function (soort) { return data[soort]; },
@@ -263,12 +263,17 @@
     }).join(', ');
   };
   /* Met aantallen: "3× BYD Seal U", bij meer modellen "1× Atto 2, 1× Seal U, 3× Dolphin Surf" */
+  /* Notatie van het design system: "Toyota Proace Long Worker ×3, Hilux ×1". Het merk staat er alleen
+     bij als het anders is dan bij de regel ervoor. */
   CRM.autoMetAantal = function (t) {
     var r = CRM.regels(t).filter(function (x) { return x.merk || x.model; });
-    if (r.length < 2) return ((Number(t.aantal) || 1) > 1 ? t.aantal + '× ' : '') + CRM.auto(t);
-    /* Eén merk: dat staat er niet bij elke regel ("1× Atto 2, 3× Dolphin Surf"). Meer merken: wel. */
-    var eenMerk = r.every(function (x) { return (x.merk || '').toLowerCase() === (r[0].merk || '').toLowerCase(); });
-    return r.map(function (x) { return x.aantal + '× ' + (eenMerk ? (x.model || x.merk) : [x.merk, x.model].filter(Boolean).join(' ')); }).join(', ');
+    if (r.length < 2) return CRM.auto(t) + ' ×' + (Number(t.aantal) || 1);
+    var vorig = null;
+    return r.map(function (x) {
+      var merk = (x.merk || '').toLowerCase(), naam = merk && merk === vorig && x.model ? x.model : [x.merk, x.model].filter(Boolean).join(' ');
+      vorig = merk;
+      return naam + ' ×' + (Number(x.aantal) || 1);
+    }).join(', ');
   };
   CRM.autos = function (n) { return n === 1 ? '1 auto' : (n || 0) + " auto's"; };
 
@@ -287,6 +292,68 @@
   CRM.wagenparkId = function (waarde) { var k = CRM.wagenpark(waarde); return k ? k.id : ''; };
   CRM.wagenparkNaam = function (waarde) { var k = CRM.wagenpark(waarde); return k ? k.naam + " auto's" : ''; };
   CRM.wagenparkRang = function (waarde) { var k = CRM.wagenpark(waarde); return k ? CRM.WAGENPARK.indexOf(k) : -1; };
+  CRM.MEDEWERKERS = ['1-4', '5-9', '10-49', '50-249', '250 of meer'];
+
+  /* ---------- KvK en marktbestand ----------
+     Het KvK-nummer is de sleutel tussen het CRM, Gripp en het marktbestand: acht cijfers, verplicht, één bedrijf per nummer.
+     Het marktbestand (Marktview) bevat de MKB-hoofdkantoren in ons rayon. Het CRM leest erin en schrijft er nooit in.
+     In het prototype is het verzonnen (CRM.demo.markt); later komt het van de eigen server. */
+  CRM.kvk = function (s) { return String(s == null ? '' : s).replace(/\D/g, ''); };
+  CRM.kvkGeldig = function (s) { return /^\d{8}$/.test(CRM.kvk(s)); };
+  /* Het bedrijf in het CRM met dit KvK-nummer; behalveId slaat het bedrijf over dat je aan het bewerken bent */
+  CRM.bedrijfMetKvk = function (kvk, behalveId) {
+    var k = CRM.kvk(kvk);
+    if (!k) return null;
+    return CRM.store.alle('bedrijven').find(function (b) { return b.id !== behalveId && CRM.kvk(b.kvk) === k; }) || null;
+  };
+  /* Wagenparkklassen zoals het marktbestand ze geeft, met de klasse in het CRM die er het dichtst bij ligt */
+  CRM.MARKT_WAGENPARK = [
+    { id: '1-4', crm: '1-5' }, { id: '5-9', crm: '6-10' }, { id: '10-14', crm: '11-25' },
+    { id: '15-24', crm: '11-25' }, { id: '25-49', crm: '26-50' }, { id: '50-99', crm: '51-100' }
+  ];
+
+  function plat(s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
+  /* Vanaf vier cijfers zoek je op het begin van het KvK-nummer, anders moet elk woord in de naam of plaats staan */
+  function zoekTest(q) {
+    var t = plat(q).trim();
+    if (!t) return null;
+    if (/^[\d\s.]+$/.test(t)) {
+      var c = CRM.kvk(t);
+      return c.length < 4 ? null : function (x) { return CRM.kvk(x.kvk).indexOf(c) === 0; };
+    }
+    var woorden = t.split(/\s+/);
+    return function (x) { var h = plat(x.naam) + ' ' + plat(x.plaats); return woorden.every(function (w) { return h.indexOf(w) >= 0; }); };
+  }
+  function zoekIn(lijst, q, max) {
+    var test = zoekTest(q), t = plat(q).trim();
+    if (!test) return [];
+    return lijst.filter(test).sort(function (a, b) {
+      var sa = plat(a.naam).indexOf(t) === 0 ? 0 : 1, sb = plat(b.naam).indexOf(t) === 0 ? 0 : 1;
+      return sa - sb || a.naam.localeCompare(b.naam, 'nl') || String(a.plaats || '').localeCompare(String(b.plaats || ''), 'nl');
+    }).slice(0, max || 8);
+  }
+  CRM.zoekBedrijven = function (q, max) { return zoekIn(CRM.store.alle('bedrijven'), q, max); };
+
+  var markt = null, marktOpKvk = null;
+  function laadMarkt() {
+    if (markt) return;
+    markt = CRM.demo && CRM.demo.markt ? CRM.demo.markt() : [];
+    marktOpKvk = new Map(markt.map(function (m) { return [m.kvk, m]; }));
+  }
+  CRM.markt = {
+    alle: function () { laadMarkt(); return markt; },
+    vind: function (kvk) { laadMarkt(); return marktOpKvk.get(CRM.kvk(kvk)) || null; },
+    zoek: function (q, max) { laadMarkt(); return plat(q).trim().length < 2 ? [] : zoekIn(markt, q, max); },
+    /* De velden die een nieuw bedrijf in het CRM uit het marktbestand overneemt */
+    naarBedrijf: function (m) {
+      var k = CRM.MARKT_WAGENPARK.find(function (x) { return x.id === m.wagenpark; });
+      return {
+        naam: m.naam, straat: m.straat, huisnummer: m.huisnummer, postcode: m.postcode, plaats: m.plaats, telefoon: m.telefoon,
+        kvk: m.kvk, branche: m.branche, wagenpark: k ? k.crm : '', medewerkers: m.medewerkers, rechtsvorm: m.rechtsvorm,
+        accountmanager: m.accountmanager
+      };
+    }
+  };
 
   /* ---------- Opzoeken in open data ----------
      Adres uit het adressenregister (PDOK, BAG) en voertuig uit het kentekenregister (RDW). Beide zonder sleutel en
@@ -423,11 +490,12 @@
     },
     /* Afvinken. Een jaarlijkse herinnering (verjaardag) schuift een jaar op in plaats van te sluiten. */
     rondAf: function (h) {
+      h.afgevinktOp = D.vandaag(); /* telt mee bovenaan Opvolging: "x van y taken van vandaag afgerond" */
       if (h.jaarlijks) { h.datum = D.plusMaanden(h.datum, 12); }
       else { h.klaar = true; h.klaarOp = D.vandaag(); }
       return CRM.store.bewaar('herinneringen', h);
     },
-    heropen: function (h) { h.klaar = false; h.klaarOp = null; return CRM.store.bewaar('herinneringen', h); },
+    heropen: function (h) { h.klaar = false; h.klaarOp = null; h.afgevinktOp = null; return CRM.store.bewaar('herinneringen', h); },
     /* Afvinken vanuit een scherm: met toast en ongedaan maken */
     vinkAf: function (h) {
       return CRM.metOngedaan(function (x) { return x.klaar ? 'Afgevinkt.' : 'Doorgeschoven naar ' + D.lang(x.datum) + '.'; }, function () { return CRM.herinnering.rondAf(h); });
@@ -474,6 +542,14 @@
     doel: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
     meer: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>'
   };
+  /* Onze namen naar de iconen van het design system. Wat hier niet staat en ook geen DS-naam is, komt uit ICONEN. */
+  var DS_ICOON = {
+    bord: 'board', gebouw: 'building', bel: 'clock', grafiek: 'chart', plus: 'plus', zoek: 'search', sluit: 'x',
+    telefoon: 'phone', mail: 'mail', chat: 'message', kalender: 'calendar', auto: 'car', pijl: 'arrow-right',
+    chevron: 'chevron-right', omlaag: 'chevron-down', terug: 'chevron-left', euro: 'euro', vink: 'check', klok: 'clock',
+    notitie: 'file', potlood: 'edit', prullenbak: 'trash', waarschuwing: 'alert', persoon: 'user', taart: 'cake',
+    herhaal: 'repeat', doel: 'target', meer: 'more', mensen: 'users', vraag: 'help'
+  };
 
   /* ---------- Gedeelde UI ---------- */
   var ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -481,27 +557,60 @@
   var ui = CRM.ui = {
     esc: function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ESC[c]; }); },
     el: function (html) { var t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; },
-    icoon: function (naam, klein) {
-      return '<svg class="icoon' + (klein ? ' icoon--klein' : '') + '" viewBox="0 0 24 24" aria-hidden="true">' + (ICONEN[naam] || '') + '</svg>';
+    /* Iconen komen uit het design system (ADGApps.icon). Een paar die het DS niet heeft, staan hierboven in ICONEN.
+       Een DS-naam (snowflake, cake, x-circle) mag ook rechtstreeks. */
+    icoon: function (naam, klein, maat) {
+      var px = maat || (klein ? 16 : 20), ds = DS_ICOON[naam] || (window.ADGApps && ADGApps.icons.indexOf(naam) >= 0 ? naam : null);
+      var klasse = 'adg-icon';
+      if (ds && window.ADGApps) return ADGApps.icon(ds, { size: px }).replace('class="adg-icon"', 'class="' + klasse + '"');
+      return '<svg class="' + klasse + '" width="' + px + '" height="' + px + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + (ICONEN[naam] || '') + '</svg>';
     },
-    /* Rondje met de foto van de behandelaar (assets/team/<id>.jpg). Zonder foto de initialen.
-       maat: true of 'groot' voor 44px, 'klein' voor 28px. */
+    /* Initialen in een rondje. maat: 'klein' (24), true of 'groot' (36), 'xl' (44). Wie ingelogd is, krijgt de brand-variant. */
     avatar: function (behandelaarId, maat) {
       var b = CRM.behandelaar(behandelaarId);
       if (!b) return '';
-      /* Design system: initialen, geen foto's. Wie ingelogd is, krijgt de brand-soft variant. */
-      var klasse = (maat === 'klein' ? ' avatar--klein' : maat ? ' avatar--groot' : '') + (behandelaarId === CRM.gebruiker() ? ' avatar--ik' : '');
-      return '<span class="avatar' + klasse + '" title="' + ui.esc(b.naam) + '">' + ui.esc(b.initialen) + '</span>';
+      var klasse = (maat === 'klein' ? ' adg-avatar--sm' : maat === 'xl' ? ' adg-avatar--xl' : maat ? ' adg-avatar--lg' : '') + (behandelaarId === CRM.gebruiker() ? ' adg-avatar--brand' : '');
+      return '<span class="adg-avatar' + klasse + '" title="' + ui.esc(b.naam) + '">' + ui.esc(b.initialen) + '</span>';
     },
     /* Meerdere behandelaars: de rondjes half over elkaar */
     avatars: function (ids, maat) {
       var html = (ids || []).map(function (id) { return ui.avatar(id, maat); }).join('');
-      return html ? '<span class="avatars">' + html + '</span>' : '';
+      return html ? '<span class="adg-avatar-stack">' + html + '</span>' : '';
     },
-    /* Temperatuurlabel. Met alsKnop=true een <button data-temp> waar een scherm een menu aan kan hangen. */
+    /* Temperatuur: vast icoon plus woord, nooit alleen kleur. Met alsKnop=true een <button data-temp>. */
     temp: function (temp, alsKnop) {
+      var t = String(temp || 'Koud'), sleutel = t.toLowerCase();
       var tag = alsKnop ? 'button type="button" data-temp' : 'span';
-      return '<' + tag + ' class="badge badge--' + String(temp || 'koud').toLowerCase() + '"><span class="stip"></span>' + ui.esc(temp || 'Koud') + '</' + tag.split(' ')[0] + '>';
+      return '<' + tag + ' class="adg-pill adg-pill--' + sleutel + '">' + ui.icoon(ui.tempIcoon(t), true) + ui.esc(t) + '</' + tag.split(' ')[0] + '>';
+    },
+    tempIcoon: function (temp) { return (window.ADGApps && ADGApps.tempIcon[String(temp || 'koud').toLowerCase()]) || 'snowflake'; },
+    /* Label met icoon. extra: 'muted', 'clip' of een titel via opt.titel */
+    pil: function (icoon, tekst, extra, titel) {
+      return '<span class="adg-pill' + (extra ? ' adg-pill--' + extra.split(' ').join(' adg-pill--') : '') + '"' + (titel ? ' title="' + ui.esc(titel) + '"' : '') + '>' +
+        (icoon ? ui.icoon(icoon, true) : '') + (extra && extra.indexOf('clip') >= 0 ? '<span class="adg-pill__text">' + ui.esc(tekst) + '</span>' : ui.esc(tekst)) + '</span>';
+    },
+    /* Datumpil: te laat (oranje, alert), vandaag (klok), gedaan (vink), anders de kalender met "8 dec".
+       opt.icoon vervangt de kalender, opt.titel zet een title, opt.voor zet tekst voor de datum ("Levering 8 dec"). */
+    datumPil: function (iso, klaar, opt) {
+      opt = opt || {};
+      if (!iso) return '';
+      var d = D.naarDatum(iso), staat = klaar ? 'done' : ADGApps.dateState(d);
+      var icoon = staat === 'late' ? 'alert' : staat === 'today' ? 'clock' : staat === 'done' ? 'check' : (opt.icoon || 'calendar');
+      var tekst = (opt.voor ? opt.voor + ' ' : '') + (staat === 'done' && opt.gedaan ? opt.gedaan : ADGApps.formatDate(d));
+      return '<span class="adg-pill' + (staat ? ' adg-pill--' + staat : '') + '"' + (opt.titel ? ' title="' + ui.esc(opt.titel) + '"' : '') + '>' + ui.icoon(icoon, true) + ui.esc(tekst) + '</span>';
+    },
+    /* Verschil met een vergelijking: groen omhoog is goed, rood omlaag is slecht. omgekeerd=true als minder beter is. */
+    trend: function (nu, toen, tekst, omgekeerd) {
+      var v = (nu || 0) - (toen || 0), goed = omgekeerd ? v < 0 : v > 0, slecht = omgekeerd ? v > 0 : v < 0;
+      var soort = goed ? 'good' : slecht ? 'bad' : 'flat', icoon = v > 0 ? 'trend-up' : v < 0 ? 'trend-down' : 'minus';
+      return '<span class="adg-trend adg-trend--' + soort + '">' + ui.icoon(icoon, true) + ui.esc(tekst != null ? tekst : (v > 0 ? '+' : '') + v) + '</span>';
+    },
+    /* Schakelaar in DS-opmaak. items: [[waarde, tekst, aantal?]] */
+    segment: function (label, items, gekozen, attr) {
+      return '<div class="adg-segmented" role="group" aria-label="' + ui.esc(label) + '"' + (attr ? ' ' + attr : '') + '>' + items.map(function (it) {
+        return '<button type="button" data-value="' + ui.esc(it[0]) + '" aria-pressed="' + (String(it[0]) === String(gekozen)) + '">' + ui.esc(it[1]) +
+          (it[2] != null ? ' <span class="crm-seg__n">' + it[2] + '</span>' : '') + '</button>';
+      }).join('') + '</div>';
     },
     opties: function (lijst, gekozen, leeg) {
       var html = leeg != null ? '<option value="">' + ui.esc(leeg) + '</option>' : '';
@@ -521,21 +630,11 @@
       });
       return uit;
     },
+    /* Toast van het design system: vinkje, tekst, eventueel Ongedaan maken. 5 seconden, blijft staan onder de muis. */
+    /* Toasts zonder punt aan het eind (DS) */
     toast: function (tekst, actie) {
-      var bak = document.querySelector('.toasts') || document.body.appendChild(ui.el('<div class="toasts" role="status"></div>'));
-      /* Design system: vinkje, tekst, eventueel Ongedaan maken. 5 seconden; blijft staan zolang de muis erop staat. */
-      var t = ui.el('<div class="toast">' + ui.icoon('vink') + '<span>' + ui.esc(tekst) + '</span></div>');
-      if (actie) {
-        var k = ui.el('<button type="button">' + ui.esc(actie.tekst) + '</button>');
-        k.addEventListener('click', function () { t.remove(); actie.doe(); });
-        t.appendChild(k);
-      }
-      bak.appendChild(t);
-      var klok = null;
-      function wacht() { clearTimeout(klok); klok = setTimeout(function () { t.remove(); }, 5000); }
-      t.addEventListener('mouseenter', function () { clearTimeout(klok); });
-      t.addEventListener('mouseleave', wacht);
-      wacht();
+      tekst = String(tekst).replace(/\.$/, '');
+      return ADGApps.toast(tekst, actie ? { action: { label: actie.tekst, onClick: actie.doe } } : {});
     },
     /* knoppen: [{ tekst, soort: 'primair'|'secundair'|'gevaar', doe(dialoogEl) }]. Geeft doe() false terug, dan blijft de dialoog open. */
     dialoog: function (opt) {
@@ -553,7 +652,7 @@
       }
       var primair = null;
       (opt.knoppen || [{ tekst: 'Sluiten' }]).forEach(function (k) {
-        var b = ui.el('<button type="button" class="knop knop--' + (k.soort || 'secundair') + '">' + ui.esc(k.tekst) + '</button>');
+        var b = ui.el('<button type="button" class="adg-btn adg-btn--' + ({ primair: 'primary', gevaar: 'danger', stil: 'ghost' }[k.soort] || 'secondary') + '">' + ui.esc(k.tekst) + '</button>');
         b.addEventListener('click', function () { if (!k.doe || k.doe(d) !== false) sluit(); });
         if (k.soort === 'primair') primair = b;
         d.querySelector('.dialoog__voet').appendChild(b);
@@ -584,21 +683,28 @@
     lade: function (opt) {
       opt = opt || {};
       if (open.lade) open.lade.sluit();
-      var sluier = document.body.appendChild(ui.el('<div class="sluier"></div>'));
-      var l = ui.el('<aside class="lade' + (opt.breed ? ' lade--breed' : '') + '" role="dialog" aria-modal="true">' +
-        '<div class="lade__kop"><div class="lade__titel"></div><button type="button" class="knop-icoon" aria-label="Sluiten">' + ui.icoon('sluit') + '</button></div>' +
-        '<div class="lade__inhoud"></div><div class="lade__voet" hidden></div></aside>');
-      var handvat = { el: l, kop: l.querySelector('.lade__titel'), inhoud: l.querySelector('.lade__inhoud'), voet: l.querySelector('.lade__voet'), sluit: sluit };
+      /* Drawer van het design system met kaarten op een grijze ondergrond (adg-drawer--cards).
+         kop krijgt meta, titel, personen en tabs; de sluitknop staat er los naast. */
+      var l = ui.el('<div class="adg-drawer adg-drawer--cards' + (opt.breed ? ' crm-lade--breed' : '') + '" role="dialog" aria-modal="true">' +
+        '<div class="adg-drawer__scrim"></div><section class="adg-drawer__panel">' +
+        '<header class="adg-drawer__head"><div class="crm-ladekop"></div>' +
+        '<button type="button" class="adg-btn adg-btn--ghost adg-btn--icon adg-btn--sm adg-drawer__close" aria-label="Sluiten">' + ui.icoon('sluit') + '</button></header>' +
+        '<div class="adg-drawer__body"></div><footer class="adg-drawer__foot" hidden></footer></section></div>');
+      var handvat = { el: l, kop: l.querySelector('.crm-ladekop'), inhoud: l.querySelector('.adg-drawer__body'), voet: l.querySelector('.adg-drawer__foot'), sluit: sluit };
       function sluit() {
         if (open.lade !== handvat) return;
-        open.lade = null; sluier.remove(); l.remove();
+        open.lade = null;
+        document.documentElement.classList.remove('adg-locked');
+        l.classList.add('is-closing');
+        setTimeout(function () { l.remove(); }, 160);
         if (opt.vraag && CRM.route().vraag[opt.vraag[0]] === opt.vraag[1]) CRM.zetVraag(opt.vraag[0], null);
         if (opt.bijSluiten) opt.bijSluiten();
       }
       if (opt.vraag) CRM.zetVraag(opt.vraag[0], opt.vraag[1]);
-      l.querySelector('.knop-icoon').addEventListener('click', sluit);
-      sluier.addEventListener('click', sluit);
+      l.querySelector('.adg-drawer__close').addEventListener('click', sluit);
+      l.querySelector('.adg-drawer__scrim').addEventListener('click', sluit);
       document.body.appendChild(l);
+      document.documentElement.classList.add('adg-locked');
       open.lade = handvat;
       return handvat;
     },
@@ -630,6 +736,57 @@
     else if (open.dialogen.length) open.dialogen[open.dialogen.length - 1].sluit();
     else if (open.lade) open.lade.sluit();
   });
+
+  /* Zoekveld voor een bedrijf, op naam of KvK: eerst wat al in het CRM staat, daarna het marktbestand.
+     Zet de keuzelijst onder het invoerveld; dat veld staat in een element met de klasse zoekveld.
+     kies(x) krijgt { bedrijf } of { markt }. Pijltjes, Enter en Escape werken. */
+  ui.bedrijfZoeker = function (inp, kies) {
+    var ul = ui.el('<ul class="zoeklijst" role="listbox" hidden></ul>'), lijst = [], index = -1;
+    ul.id = inp.id + '-lijst';
+    inp.insertAdjacentElement('afterend', ul);
+    inp.setAttribute('role', 'combobox'); inp.setAttribute('aria-autocomplete', 'list');
+    inp.setAttribute('aria-expanded', 'false'); inp.setAttribute('aria-controls', ul.id); inp.setAttribute('autocomplete', 'off');
+
+    function zoek(q) {
+      var crm = CRM.zoekBedrijven(q, 5).map(function (b) { return { bedrijf: b }; });
+      var uitMarkt = CRM.markt.zoek(q, 16).filter(function (m) { return !CRM.bedrijfMetKvk(m.kvk); })
+        .slice(0, 8 - crm.length).map(function (m) { return { markt: m }; });
+      return crm.concat(uitMarkt);
+    }
+    function teken() {
+      var koppen = lijst.some(function (x) { return x.markt; }), groep = null;
+      ul.innerHTML = lijst.map(function (x, i) {
+        var r = x.bedrijf || x.markt, g = x.bedrijf ? 'In het CRM' : 'Marktbestand', aan = i === index;
+        var kop = koppen && g !== groep ? '<li class="zoeklijst__kop" role="presentation">' + g + '</li>' : '';
+        groep = g;
+        return kop + '<li role="option" id="' + ul.id + '-' + i + '" data-index="' + i + '" aria-selected="' + aan + '"' + (aan ? ' class="is-actief"' : '') + '>' +
+          '<span class="zoeklijst__naam">' + ui.esc(r.naam) + '</span><span>' + ui.esc(r.plaats || '') + '</span></li>';
+      }).join('');
+      ul.hidden = !lijst.length;
+      inp.setAttribute('aria-expanded', String(!ul.hidden));
+      if (index >= 0) inp.setAttribute('aria-activedescendant', ul.id + '-' + index); else inp.removeAttribute('aria-activedescendant');
+    }
+    function sluit() { lijst = []; index = -1; teken(); }
+    function neem(i) { var x = lijst[i]; sluit(); if (x) kies(x); }
+
+    inp.addEventListener('input', function () { lijst = zoek(inp.value); index = lijst.length ? 0 : -1; teken(); });
+    inp.addEventListener('keydown', function (e) {
+      var n = lijst.length;
+      if (e.key === 'ArrowDown' && n) { e.preventDefault(); index = (index + 1) % n; teken(); }
+      else if (e.key === 'ArrowUp' && n) { e.preventDefault(); index = (index - 1 + n) % n; teken(); }
+      else if (e.key === 'Enter' && n && index >= 0) { e.preventDefault(); e.stopPropagation(); neem(index); }
+      else if (e.key === 'Escape' && n) { e.stopPropagation(); sluit(); }
+    });
+    inp.addEventListener('blur', sluit);
+    /* mousedown in plaats van click: de focus blijft in het veld, dus de lijst sluit niet voor de keuze */
+    ul.addEventListener('mousedown', function (e) {
+      var li = e.target.closest('[data-index]');
+      if (!li) return;
+      e.preventDefault();
+      neem(Number(li.dataset.index));
+    });
+    return { sluit: sluit };
+  };
 
   /* ---------- Wat de schermen van elkaar openen. De eigenaar overschrijft zijn functie. ---------- */
   function volgt() { ui.toast('Dit onderdeel wordt nog gebouwd.'); }
@@ -666,24 +823,43 @@
     var rest = q.toString();
     history.replaceState(null, '', '#/' + stukken[0] + (rest ? '?' + rest : ''));
   };
+  /* Zijbalk van het design system: menu met tellers (lopende trajecten, open taken tot en met vandaag), onderaan wie er werkt */
   function tekenNav() {
     var route = CRM.route(), nu = CRM.herinnering.aantalNu(CRM.gebruiker());
+    var lopend = CRM.store.waar('trajecten', function (t) { return CRM.traject.isLopend(t); }).length;
+    var tel = { trajecten: lopend, opvolging: nu };
     document.getElementById('nav').innerHTML = NAV.map(function (n) {
-      var stip = n.id === 'opvolging' && nu ? '<span class="nav__stip" title="' + nu + ' voor vandaag"></span>' : '';
-      return '<a href="#/' + n.id + '" title="' + n.naam + '"' + (n.id === route.scherm ? ' class="is-actief" aria-current="page"' : '') + '>' + ui.icoon(n.icoon) + '<span class="nav__naam">' + n.naam + '</span>' + stip + '</a>';
+      var aantal = tel[n.id] ? '<span class="adg-nav-item__count"' + (n.id === 'opvolging' ? ' title="' + nu + ' voor vandaag of eerder"' : '') + '>' + tel[n.id] + '</span>' : '';
+      return '<a class="adg-nav-item" href="#/' + n.id + '"' + (n.id === route.scherm ? ' aria-current="page"' : '') + '>' + ui.icoon(n.icoon) + n.naam + aantal + '</a>';
     }).join('');
     var b = CRM.behandelaar(CRM.gebruiker());
-    document.getElementById('wie').innerHTML = ui.avatar(b.id) + '<span class="wie__naam">' + ui.esc(b.naam) + '</span>' + ui.icoon('omlaag', true);
+    document.getElementById('wie').innerHTML = ui.avatar(b.id) + '<div>' + ui.esc(b.kort) + '<small>Zakelijk</small></div>' + ui.icoon('omlaag', true);
+    zetKruimels();
   }
+  /* Kruimelpad in de topbalk: CRM zakelijk > scherm > eventueel wat een scherm erbij zet (een bedrijf) */
+  var extraKruimels = [];
+  function zetKruimels() {
+    var route = CRM.route(), n = NAV.find(function (x) { return x.id === route.scherm; });
+    var delen = [['CRM zakelijk', null], [n ? n.naam : 'Niet gevonden', extraKruimels.length ? '#/' + route.scherm : null]].concat(extraKruimels.map(function (k) { return [k, null]; }));
+    document.getElementById('kruimels').innerHTML = delen.map(function (d, i) {
+      var laatste = i === delen.length - 1;
+      var tekst = d[1] ? '<a href="' + d[1] + '">' + ui.esc(d[0]) + '</a>' : '<span' + (laatste ? ' aria-current="page"' : '') + '>' + ui.esc(d[0]) + '</span>';
+      return (i ? ui.icoon('chevron', true) : '') + tekst;
+    }).join('');
+  }
+  CRM.kruimels = function (lijst) { extraKruimels = lijst || []; zetKruimels(); };
+  /* Zoekveld in de topbalk. Een scherm met zoekt: true filtert er zelf op (CRM.zoekterm()); elders brengt Enter je naar Relaties. */
+  CRM.zoekterm = function () { var v = document.getElementById('zoek'); return v ? v.value.trim().toLowerCase() : ''; };
   function toon() {
     var route = CRM.route(), scherm = schermen[route.scherm], el = document.getElementById('pagina');
+    if (actief !== (scherm || null)) { extraKruimels = []; if (!(scherm && scherm.zoekt)) document.getElementById('zoek').value = ''; }
     tekenNav();
     actief = scherm || null;
-    el.className = 'pagina' + (scherm && scherm.klasse ? ' ' + scherm.klasse : '');
-    el.scrollTop = 0;
+    el.className = 'adg-page' + (scherm && scherm.klasse ? ' ' + scherm.klasse : '');
+    document.querySelector('.adg-main').scrollTop = 0;
     if (!scherm) {
       var n = NAV.find(function (x) { return x.id === route.scherm; });
-      el.innerHTML = '<div class="paginakop"><h1>' + ui.esc(n ? n.naam : 'Niet gevonden') + '</h1></div><div class="kaart leeg">Dit scherm wordt nog gebouwd.</div>';
+      el.innerHTML = '<header class="adg-page__head"><h1 class="adg-page__title">' + ui.esc(n ? n.naam : 'Niet gevonden') + '</h1></header><div class="adg-card adg-empty"><p class="adg-empty__text">Dit scherm wordt nog gebouwd.</p></div>';
       return;
     }
     scherm.render(el, route);
@@ -702,9 +878,13 @@
           .then(function (ja) { if (ja) { CRM.store.reset(); wekOp(); ui.toast('Voorbeelddata staat er weer.'); } });
       } }]));
     });
-    document.getElementById('klap').addEventListener('click', function () {
-      var dicht = document.documentElement.classList.toggle('menu-in');
-      localStorage.setItem(SLEUTEL + '-menu', dicht ? 'in' : 'uit');
+    var zoek = document.getElementById('zoek');
+    zoek.addEventListener('input', function () { if (actief && actief.zoekt && actief.ververs) actief.ververs(); });
+    zoek.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && zoek.value) { e.stopPropagation(); zoek.value = ''; if (actief && actief.zoekt && actief.ververs) actief.ververs(); }
+      if (e.key !== 'Enter' || !zoek.value.trim() || (actief && actief.zoekt)) return;
+      CRM.ga('relaties?zoek=' + encodeURIComponent(zoek.value.trim()));
+      zoek.value = '';
     });
     window.addEventListener('hashchange', function () { if (open.lade) open.lade.sluit(); toon(); });
     CRM.bij('wijziging', function () {

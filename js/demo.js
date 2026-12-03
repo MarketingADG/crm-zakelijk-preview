@@ -425,6 +425,64 @@
   }
   var bedrijfVan;
 
+  /* ---------- Marktbestand (Marktview), verzonnen ----------
+     Op één op de zestien na staan de bedrijven uit het CRM erin, met hetzelfde KvK-nummer. De rest is aangevuld tot
+     het aantal per wagenparkklasse van het echte bestand: 7.709 hoofdkantoren, waarvan 824 met 10 of meer auto's.
+     Eigen seed, zodat het CRM-deel van de voorbeelddata hetzelfde blijft. */
+  var MARKT_KLASSEN = [['1-4', 4, 5846], ['5-9', 9, 1039], ['10-14', 14, 316], ['15-24', 24, 223], ['25-49', 49, 185], ['50-99', 99, 100]];
+  var MARKT_MEDEWERKERS = [
+    { '1-4': 85, '5-9': 10, '10-49': 5 }, { '1-4': 20, '5-9': 45, '10-49': 33, '50-249': 2 }, { '5-9': 10, '10-49': 75, '50-249': 15 },
+    { '5-9': 5, '10-49': 70, '50-249': 25 }, { '10-49': 50, '50-249': 50 }, { '10-49': 30, '50-249': 70 }
+  ];
+  var RECHTSVORM = { 'BV': 64, 'VOF': 22, 'Stichting': 8, 'Eenmanszaak': 3, 'CV': 1, 'Vereniging': 1, 'Coöperatie': 1 };
+  var RECHTSVORM_ZORG = { 'Stichting': 60, 'BV': 35, 'Vereniging': 5 };
+  var marktKlaar = null;
+
+  function markt() {
+    if (marktKlaar) return marktKlaar;
+    zaai(9731);
+    NU = D.vandaag();
+    var crm = { bedrijven: [], contacten: [] };
+    maakBedrijven(crm); /* dezelfde seed als maak(), dus dezelfde bedrijven */
+    zaai(5150);
+    var uit = [], bezet = {}, perKlasse = MARKT_KLASSEN.map(function () { return 0; });
+    function klasseVan(n) { for (var i = 0; i < MARKT_KLASSEN.length; i++) if (n <= MARKT_KLASSEN[i][1]) return i; return MARKT_KLASSEN.length - 1; }
+    function voeg(b, k) {
+      perKlasse[k]++;
+      uit.push({
+        kvk: b.kvk, naam: b.naam, straat: b.straat, huisnummer: b.huisnummer, postcode: b.postcode, plaats: b.plaats, telefoon: b.telefoon,
+        branche: b.branche, wagenpark: MARKT_KLASSEN[k][0], medewerkers: gewogen(MARKT_MEDEWERKERS[k]),
+        rechtsvorm: gewogen(b.branche === 'Zorg' || b.branche === 'Kinderopvang en onderwijs' ? RECHTSVORM_ZORG : RECHTSVORM),
+        accountmanager: b.accountmanager
+      });
+    }
+    crm.bedrijven.forEach(function (b) { bezet[slug(b.naam) + '|' + b.plaats] = true; });
+    crm.bedrijven.forEach(function (b, i) { if ((i + 1) % 16) voeg(b, klasseVan(b.wagenpark)); });
+    var nr = 0;
+    MARKT_KLASSEN.forEach(function (kl, k) {
+      var groot = k < 3 ? 0 : k < 5 ? 1 : 2;
+      var branches = BRANCHES.map(function (x) { return [x, x.park[groot]]; });
+      while (perKlasse[k] < kl[2]) {
+        var br, naam, p, sleutel, poging = 0;
+        do {
+          br = gewogen(branches); naam = bedrijfsnaam(br);
+          p = gewogen(PLAATSEN.map(function (x) { return [x, x[4]]; }));
+          sleutel = slug(naam) + '|' + p[0];
+        } while (bezet[sleutel] && poging++ < 40);
+        bezet[sleutel] = true; nr++;
+        voeg({
+          kvk: '98' + String(100000 + nr * 7919 % 900000), naam: naam, straat: kies(STRATEN),
+          huisnummer: String(getal(1, 140)) + (kans(0.1) ? kies(['a', 'b']) : ''),
+          postcode: getal(p[2], p[3]) + ' ' + String.fromCharCode(65 + getal(0, 25), 65 + getal(0, 25)), plaats: p[0],
+          telefoon: p[1] + (p[1].length === 3 ? ' 555 ' : ' 55 ') + pad2(getal(10, 99)) + ' ' + pad2(getal(10, 99)),
+          branche: br.naam, accountmanager: gewogen(AM)
+        }, k);
+      }
+    });
+    marktKlaar = uit;
+    return uit;
+  }
+
   /* ---------- De hele set ---------- */
   function maak() {
     zaai(9731);
@@ -595,10 +653,19 @@
       t.mede = [rest[i % rest.length].id];
     });
 
+    /* Medewerkers en rechtsvorm zoals het marktbestand ze kent; wie er niet in staat, houdt ze leeg.
+       Als laatste: markt() zet een eigen seed. */
+    var inMarkt = {};
+    markt().forEach(function (m) { inMarkt[m.kvk] = m; });
+    uit.bedrijven.forEach(function (b) {
+      var m = inMarkt[b.kvk];
+      b.medewerkers = m ? m.medewerkers : ''; b.rechtsvorm = m ? m.rechtsvorm : '';
+    });
+
     uit.teller = { bedrijven: uit.bedrijven.length, contacten: uit.contacten.length, trajecten: uit.trajecten.length,
       activiteiten: uit.activiteiten.length, herinneringen: uit.herinneringen.length };
     return uit;
   }
 
-  CRM.demo = { maak: maak };
+  CRM.demo = { maak: maak, markt: markt };
 })();
